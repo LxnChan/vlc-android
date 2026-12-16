@@ -75,6 +75,8 @@ jobs:
 
       - name: Initialize project (gradlew, local.properties, libvlcjni)
         run: |
+          git config --global user.name "GitHub Actions"
+          git config --global user.email "actions@github.com"
           chmod +x buildsystem/compile.sh
           ./buildsystem/compile.sh --init
 
@@ -119,6 +121,8 @@ jobs:
 
       - name: Build LibVLC, Medialibrary, and App for 32-bit (${{ inputs.arch }})
         run: |
+          git config --global user.name "GitHub Actions"
+          git config --global user.email "actions@github.com"
           chmod +x buildsystem/compile.sh
           ./buildsystem/compile.sh -a "${{ inputs.arch }}" -t
 
