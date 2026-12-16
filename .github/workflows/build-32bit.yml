@@ -1,0 +1,130 @@
+name: Build VLC-Android (32-bit)
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "Build mode: app-only (fast, Maven prebuilt LibVLC) or full-native (compile VLC + Medialibrary from source)"
+        required: true
+        default: "app-only"
+        type: choice
+        options:
+          - app-only
+          - full-native
+      arch:
+        description: "Target 32-bit ABI (used in full-native mode; app-only outputs both armeabi-v7a and x86 APKs)"
+        required: true
+        default: "arm"
+        type: choice
+        options:
+          - arm
+          - x86
+
+jobs:
+  build-app-only:
+    if: github.event_name != 'workflow_dispatch' || inputs.build_mode == 'app-only'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform, build-tools, and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;21.4.7075529"
+          echo "ANDROID_SDK=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/21.4.7075529" >> "$GITHUB_ENV"
+
+      - name: Create debug keystore for signing
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('gradle/libs.versions.toml', 'build.gradle.kts', 'settings.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Initialize project (gradlew, local.properties, libvlcjni)
+        run: |
+          chmod +x buildsystem/compile.sh
+          ./buildsystem/compile.sh --init
+
+      - name: Build 32-bit signedRelease APKs (armeabi-v7a & x86)
+        run: |
+          ./gradlew assembleSignedRelease \
+            -PkeyStoreFile="$HOME/.android/debug.keystore" \
+            -Pstorealias=androiddebugkey \
+            -Pstorepwd=android
+
+      - name: Upload 32-bit APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: vlc-android-32bit-apks
+          path: |
+            application/app/build/outputs/apk/signedRelease/*-armeabi-v7a.apk
+            application/app/build/outputs/apk/signedRelease/*-x86.apk
+          if-no-files-found: error
+
+  build-full-native:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full-native'
+    runs-on: ubuntu-latest
+    container:
+      image: registry.videolan.org/vlc-debian-android-3.0:20260701183656
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create debug keystore
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build LibVLC, Medialibrary, and App for 32-bit (${{ inputs.arch }})
+        run: |
+          chmod +x buildsystem/compile.sh
+          ./buildsystem/compile.sh -a "${{ inputs.arch }}" -t
+
+      - name: Upload Dev APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vlc-android-32bit-${{ inputs.arch }}-dev-apk
+          path: application/app/build/outputs/apk/dev/*.apk
+          if-no-files-found: error
