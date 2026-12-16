@@ -34,12 +34,24 @@ android {
 
     flavorDimensions += "abi"
 
+    val abiFiltersProp = providers.gradleProperty("abiFilters").orNull
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?: emptyList()
+
     defaultConfig {
         applicationId = appIdVal
         versionCode = versionCodeVal
         versionName = versionNameVal
         vectorDrawables.useSupportLibrary = true
         multiDexEnabled = true
+
+        if (abiFiltersProp.isNotEmpty()) {
+            ndk {
+                abiFilters.addAll(abiFiltersProp)
+            }
+        }
 
         testInstrumentationRunner = "org.videolan.vlc.MultidexTestRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
@@ -101,7 +113,7 @@ android {
         abi {
             val taskNames = gradle.startParameter.taskNames
             val isReleaseBuild = taskNames.any { it.lowercase().contains(Regex("assemble.*release")) }
-            isEnable = isReleaseBuild
+            isEnable = isReleaseBuild && abiFiltersProp.isEmpty()
             reset()
             include("x86", "x86_64", "armeabi-v7a", "arm64-v8a")
         }
