@@ -119,10 +119,11 @@ fun BrowserScreen(viewModel: MainActivityViewModel? = if (LocalInspectionMode.cu
 @Composable
 fun BrowserScreenContent(modifier: Modifier, viewModel: FileBrowserViewModel? = if (LocalInspectionMode.current) null else hiltViewModel(), mainActivityViewModel: MainActivityViewModel? = if (LocalInspectionMode.current) null else hiltViewModel()) {
     val context = LocalContext.current
+    val isPreview = LocalInspectionMode.current
     val currentItem by viewModel?.currentPathEntry?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
     val displaySettingsChange by mainActivityViewModel?.currentDisplaySettingsChange?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
-    val inCard = remember(displaySettingsChange) {
-        if (LocalInspectionMode.current) true else MediaListEntry.BROWSER.displayInCard(context)
+    val inCard = remember(displaySettingsChange, isPreview) {
+        if (isPreview) true else MediaListEntry.BROWSER.displayInCard(context)
     }
     val segments = viewModel?.prepareSegments() ?: emptyList()
     val activity = LocalActivity.current as? BrowserActivity
