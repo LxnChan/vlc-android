@@ -25,6 +25,7 @@
 package org.videolan.television.ui.compose.composable.lists
 
 import android.app.Application
+import android.content.Intent
 import android.util.Log
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -102,23 +103,30 @@ import org.videolan.television.viewmodel.MainActivityViewModel
 import org.videolan.television.viewmodel.SnackbarContent
 import org.videolan.tools.Settings
 import org.videolan.vlc.BuildConfig
+import org.videolan.vlc.gui.DialogActivity
 import org.videolan.vlc.gui.dialogs.CONFIRM_DELETE_DIALOG_RESULT_BAN_FOLDER
 import org.videolan.vlc.gui.dialogs.ConfirmDeleteDialog
 import org.videolan.vlc.gui.dialogs.RenameDialog
 import org.videolan.vlc.gui.dialogs.SavePlaylistDialog
 import org.videolan.vlc.gui.helpers.DefaultPlaybackAction
 import org.videolan.vlc.gui.helpers.DefaultPlaybackActionMediaType
+import org.videolan.vlc.gui.helpers.MedialibraryUtils
 import org.videolan.vlc.gui.helpers.UiTools.addToPlaylist
+import org.videolan.vlc.gui.helpers.UiTools.addToPlaylistAsync
 import org.videolan.vlc.gui.view.EmptyLoadingState
 import org.videolan.vlc.media.MediaUtils
 import org.videolan.vlc.media.PlaylistManager
 import org.videolan.vlc.repository.BrowserFavRepository
+import org.videolan.vlc.util.ContextOption.CTX_ADD_FOLDER_AND_SUB_PLAYLIST
+import org.videolan.vlc.util.ContextOption.CTX_ADD_FOLDER_PLAYLIST
+import org.videolan.vlc.util.ContextOption.CTX_ADD_SCANNED
 import org.videolan.vlc.util.ContextOption.CTX_ADD_TO_PLAYLIST
 import org.videolan.vlc.util.ContextOption.CTX_APPEND
 import org.videolan.vlc.util.ContextOption.CTX_BAN_FOLDER
 import org.videolan.vlc.util.ContextOption.CTX_DELETE
 import org.videolan.vlc.util.ContextOption.CTX_DOWNLOAD_SUBTITLES
 import org.videolan.vlc.util.ContextOption.CTX_FAV_ADD
+import org.videolan.vlc.util.ContextOption.CTX_FAV_EDIT
 import org.videolan.vlc.util.ContextOption.CTX_FAV_REMOVE
 import org.videolan.vlc.util.ContextOption.CTX_MARK_AS_PLAYED
 import org.videolan.vlc.util.ContextOption.CTX_MARK_AS_UNPLAYED
@@ -153,8 +161,10 @@ private fun BrowserListContent(modifier: Modifier, mainActivityViewModel: MainAc
     val coroutineScope = rememberCoroutineScope()
 
     val browserFavRepository = BrowserFavRepository.getInstance(context)
-    LaunchedEffect(root.value) {
-        isFavorite = (root.value as? MediaWrapper)?.let { browserFavRepository.browserFavExists(it.uri) } == true
+    val allFavs by browserFavRepository.getFavDao().collectAsStateWithLifecycle(emptyList())
+    val favUriSet = remember(allFavs) { allFavs.map { it.uri.toString() }.toSet() }
+    LaunchedEffect(root.value, favUriSet) {
+        isFavorite = (root.value as? MediaWrapper)?.uri?.toString() in favUriSet
     }
 
     InvalidationComposable(root.value) {
@@ -248,6 +258,9 @@ private fun BrowserListContent(modifier: Modifier, mainActivityViewModel: MainAc
                 CTX_APPEND -> MediaUtils.appendMedia(activity, item.tracks, showSnackbar)
                 CTX_PLAY_NEXT -> MediaUtils.insertNext(activity, item.tracks, showSnackbar)
                 CTX_ADD_TO_PLAYLIST -> (activity as FragmentActivity).addToPlaylist(item.tracks, SavePlaylistDialog.KEY_NEW_TRACKS)
+                CTX_ADD_FOLDER_PLAYLIST -> (activity as FragmentActivity).addToPlaylistAsync((item as MediaWrapper).uri.toString(), false, item.title)
+                CTX_ADD_FOLDER_AND_SUB_PLAYLIST -> (activity as FragmentActivity).addToPlaylistAsync((item as MediaWrapper).uri.toString(), true, item.title)
+                CTX_ADD_SCANNED -> MedialibraryUtils.addDir((item as MediaWrapper).uri.toString(), activity.applicationContext)
                 CTX_DELETE -> {
                     val confirmDeleteDialog = ConfirmDeleteDialog.newInstance(arrayListOf(item))
                     confirmDeleteDialog.show((activity as FragmentActivity).supportFragmentManager, ConfirmDeleteDialog::class.simpleName)
@@ -257,9 +270,31 @@ private fun BrowserListContent(modifier: Modifier, mainActivityViewModel: MainAc
                         }
                     }
                 }
-                CTX_FAV_ADD, CTX_FAV_REMOVE -> coroutineScope.launch(Dispatchers.IO) {
-                    item.isFavorite = ctxMenuItem.id == CTX_FAV_ADD
-                    browserModel.refresh()
+                CTX_FAV_ADD -> coroutineScope.launch(Dispatchers.IO) {
+                    if (item is MediaWrapper && item.type == MediaWrapper.TYPE_DIR) {
+                        if (item.uri.scheme == "file") browserFavRepository.addLocalFavItem(item.uri, item.title, item.artworkURL)
+                        else browserFavRepository.addNetworkFavItem(item.uri, item.title, item.artworkURL)
+                    } else {
+                        item.isFavorite = true
+                        browserModel.refresh()
+                    }
+                }
+                CTX_FAV_REMOVE -> coroutineScope.launch(Dispatchers.IO) {
+                    if (item is MediaWrapper && item.type == MediaWrapper.TYPE_DIR) {
+                        browserFavRepository.deleteBrowserFav(item.uri)
+                    } else {
+                        item.isFavorite = false
+                        browserModel.refresh()
+                    }
+                }
+                CTX_FAV_EDIT -> {
+                    val mw = item as MediaWrapper
+                    activity.startActivity(
+                        Intent(activity, DialogActivity::class.java)
+                            .setAction(DialogActivity.KEY_SERVER)
+                            .putExtra(DialogActivity.EXTRA_MEDIA, mw)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
                 }
                 CTX_BAN_FOLDER -> {
                     val dialog = ConfirmDeleteDialog.newInstance(
@@ -290,7 +325,7 @@ private fun BrowserListContent(modifier: Modifier, mainActivityViewModel: MainAc
             }
         }
         val displaySettingsChange by mainVM.currentDisplaySettingsChange.collectAsStateWithLifecycle()
-        val ctxMenuContext = LocalCtxMenuContext.current.copy(browserProvider = browserModel.provider)
+        val ctxMenuContext = LocalCtxMenuContext.current.copy(favoriteUris = favUriSet, browserProvider = browserModel.provider)
         InvalidationComposable(displaySettingsChange) { invalidate ->
             CompositionLocalProvider(LocalCtxMenuContext provides ctxMenuContext) {
                 BrowserListContent(
@@ -310,7 +345,7 @@ private fun BrowserListContent(modifier: Modifier, mainActivityViewModel: MainAc
                             MediaListSidePanelListenerKey.DISPLAY_MODE -> {
                                 val inCard = second as Boolean
                                 Settings.getInstance(context).edit { putBoolean(entry.inCardsKey, inCard) }
-                                invalidate()
+                                mainVM.changeDisplaySettings(entry)
                             }
 
                             MediaListSidePanelListenerKey.RESUME_PLAYBACK -> Log.w("VLC/BrowserList", "Cannot resume playback for file browser")
@@ -373,7 +408,7 @@ internal fun BrowserListContent(
     // Only reset when changing directory: a refresh of the same directory must not steal the focus back
     var initialFocusRequested by remember(currentPath) { mutableStateOf(false) }
 
-    var currentInCard by rememberSaveable { mutableStateOf(inCard) }
+    var currentInCard by rememberSaveable(inCard) { mutableStateOf(inCard) }
 
     LaunchedEffect(items, currentInCard, initialFocusedItem, currentPath) {
         if (items.isNotEmpty() && !initialFocusRequested) {
@@ -495,12 +530,12 @@ internal fun BrowserListContent(
                     }
                 }
             }
-            val showTabs by mainActivityViewModel?.showTabs?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(false) }
             MediaListSidePanel(
                 content = MediaListSidePanelContent(
-                    show = !showTabs,
+                    show = true,
                     showScrollToTop = true,
                     showResumePlayback = false,
+                    inCard = currentInCard,
                     isFavorite = isFavorite,
                     listState = if (currentInCard) gridState else listState,
                     entry = entry

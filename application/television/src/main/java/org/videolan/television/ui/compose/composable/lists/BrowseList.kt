@@ -25,6 +25,7 @@
 package org.videolan.television.ui.compose.composable.lists
 
 import android.app.Application
+import android.content.Intent
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
@@ -69,12 +70,18 @@ import org.videolan.television.viewmodel.CtxMenuContext
 import org.videolan.television.viewmodel.MainActivityViewModel
 import org.videolan.television.viewmodel.SnackbarContent
 import org.videolan.tools.NetworkMonitor
+import org.videolan.vlc.gui.DialogActivity
 import org.videolan.vlc.gui.dialogs.SavePlaylistDialog
 import org.videolan.vlc.gui.helpers.UiTools.addToPlaylist
+import org.videolan.vlc.gui.helpers.UiTools.addToPlaylistAsync
 import org.videolan.vlc.media.MediaUtils
+import org.videolan.vlc.repository.BrowserFavRepository
+import org.videolan.vlc.util.ContextOption.CTX_ADD_FOLDER_AND_SUB_PLAYLIST
+import org.videolan.vlc.util.ContextOption.CTX_ADD_FOLDER_PLAYLIST
 import org.videolan.vlc.util.ContextOption.CTX_ADD_TO_PLAYLIST
 import org.videolan.vlc.util.ContextOption.CTX_APPEND
 import org.videolan.vlc.util.ContextOption.CTX_FAV_ADD
+import org.videolan.vlc.util.ContextOption.CTX_FAV_EDIT
 import org.videolan.vlc.util.ContextOption.CTX_FAV_REMOVE
 import org.videolan.vlc.util.ContextOption.CTX_INFORMATION
 import org.videolan.vlc.util.ContextOption.CTX_PLAY
@@ -122,6 +129,10 @@ fun BrowseList(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, mainActivityVi
     )
 
     val favorites by favoritesModel.favorites.observeAsState()
+    val browserFavRepository = remember(context) { BrowserFavRepository.getInstance(context) }
+    val favUriSet = remember(favorites) {
+        favorites?.mapNotNull { (it as? MediaWrapper)?.uri?.toString() }?.toSet() ?: emptySet()
+    }
     val storages by browserModel.dataset.observeAsState()
     networkModel.dataset.convertToFlow()
     val networks = networkModel.dataset.datasetFlow.collectAsStateWithLifecycle()
@@ -142,7 +153,25 @@ fun BrowseList(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, mainActivityVi
             CTX_PLAY_NEXT -> MediaUtils.insertNext(activity, item.tracks, showSnackbar)
             CTX_INFORMATION -> MediaInfoActivity.start(activity!!, item.id, item.itemType)
             CTX_ADD_TO_PLAYLIST -> (activity as FragmentActivity).addToPlaylist(item.tracks, SavePlaylistDialog.KEY_NEW_TRACKS)
-            CTX_FAV_ADD, CTX_FAV_REMOVE -> coroutineScope.launch { withContext(Dispatchers.IO) { item.isFavorite = ctxMenuItem.id == CTX_FAV_ADD } }
+            CTX_ADD_FOLDER_PLAYLIST -> (activity as FragmentActivity).addToPlaylistAsync((item as MediaWrapper).uri.toString(), false, item.title)
+            CTX_ADD_FOLDER_AND_SUB_PLAYLIST -> (activity as FragmentActivity).addToPlaylistAsync((item as MediaWrapper).uri.toString(), true, item.title)
+            CTX_FAV_ADD -> coroutineScope.launch {
+                val mw = item as MediaWrapper
+                if (mw.uri.scheme == "file") browserFavRepository.addLocalFavItem(mw.uri, mw.title, mw.artworkURL)
+                else browserFavRepository.addNetworkFavItem(mw.uri, mw.title, mw.artworkURL)
+            }
+            CTX_FAV_REMOVE -> coroutineScope.launch {
+                browserFavRepository.deleteBrowserFav((item as MediaWrapper).uri)
+            }
+            CTX_FAV_EDIT -> {
+                val mw = item as MediaWrapper
+                activity?.startActivity(
+                    Intent(activity, DialogActivity::class.java)
+                        .setAction(DialogActivity.KEY_SERVER)
+                        .putExtra(DialogActivity.EXTRA_MEDIA, mw)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
             else -> {}
         }
     }
@@ -170,7 +199,7 @@ fun BrowseList(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, mainActivityVi
 
             val favoritesModelDescriptionUpdates = favoritesModel.provider.descriptionUpdate.observeAsState()
             if (!favorites.isNullOrEmpty())
-                CompositionLocalProvider(LocalCtxMenuContext provides CtxMenuContext(isRoot = true)) {
+                CompositionLocalProvider(LocalCtxMenuContext provides CtxMenuContext(isRoot = true, isFavorites = true, favoriteUris = favUriSet, browserProvider = favoritesModel.provider)) {
                     ContentLine(
                         favorites,
                         MediaListEntry.BROWSER,
@@ -185,7 +214,7 @@ fun BrowseList(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, mainActivityVi
             val storagesModelDescriptionUpdates = browserModel.provider.descriptionUpdate.observeAsState()
 
             if (!storages.isNullOrEmpty())
-                CompositionLocalProvider(LocalCtxMenuContext provides CtxMenuContext(isRoot = true)) {
+                CompositionLocalProvider(LocalCtxMenuContext provides CtxMenuContext(isRoot = true, favoriteUris = favUriSet, browserProvider = browserModel.provider)) {
                     ContentLine(
                         storages,
                         MediaListEntry.BROWSER,
@@ -197,7 +226,7 @@ fun BrowseList(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, mainActivityVi
                         onItemClick = { onClick(storages!![it], it) })
                 }
             if (networkItems.isNotEmpty())
-                CompositionLocalProvider(LocalCtxMenuContext provides CtxMenuContext(isRoot = true)) {
+                CompositionLocalProvider(LocalCtxMenuContext provides CtxMenuContext(isRoot = true, favoriteUris = favUriSet, browserProvider = networkModel.provider)) {
                     ContentLine(
                         networkItems,
                         MediaListEntry.BROWSER,

@@ -199,7 +199,8 @@ fun MediaList(entry: MediaListEntry, index: Int, onFocusExit: () -> Unit = {}, o
         }
 
         val audios = provider.pager.collectAsLazyPagingItems()
-        var inCard by rememberSaveable { mutableStateOf(entry.displayInCard(context)) }
+        val savedInCard = entry.displayInCard(context)
+        var inCard by rememberSaveable(savedInCard) { mutableStateOf(savedInCard) }
 
         val listState = rememberLazyListState()
         val gridState = rememberLazyGridState()
@@ -420,6 +421,7 @@ fun MediaList(entry: MediaListEntry, index: Int, onFocusExit: () -> Unit = {}, o
                         show = !showTabs,
                         showScrollToTop = true,
                         showResumePlayback = entry != MediaListEntry.ALL_PLAYLISTS,
+                        inCard = inCard,
                         listState = if (inCard) gridState else listState,
                         entry = entry
                     ),

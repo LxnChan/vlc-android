@@ -180,7 +180,8 @@ private fun VideoListContent(modifier: Modifier, folder: Folder?, group: VideoGr
         )
 
         val videos = viewModel.provider.pager.collectAsLazyPagingItems()
-        var inCard by rememberSaveable { mutableStateOf(settings.getBoolean(KEY_VIDEOS_CARDS, true)) }
+        val savedInCard = settings.getBoolean(KEY_VIDEOS_CARDS, true)
+        var inCard by rememberSaveable(savedInCard) { mutableStateOf(savedInCard) }
 
         LaunchedEffect(videos.itemCount, videos.loadState.refresh) {
             if (group != null && videos.loadState.refresh is LoadState.NotLoading && videos.itemCount == 1) {
@@ -362,9 +363,10 @@ private fun VideoListContent(modifier: Modifier, folder: Folder?, group: VideoGr
                 val showTabs by mainActivityViewModel?.showTabs?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(false) }
                 MediaListSidePanel(
                     content = MediaListSidePanelContent(
-                        show = !showTabs,
+                        show = !showTabs || folder != null || group != null,
                         showScrollToTop = true,
                         showResumePlayback = true,
+                        inCard = inCard,
                         listState = if (inCard) gridState else listState,
                         entry = entry
                     ),

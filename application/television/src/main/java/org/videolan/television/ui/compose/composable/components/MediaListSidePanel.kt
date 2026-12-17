@@ -235,7 +235,11 @@ fun MediaListSidePanel(modifier: Modifier = Modifier, content: MediaListSidePane
                     .padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val itemCount = 1 + (if (content.showResumePlayback) 1 else 0) + (if (content.isFavorite != null) 1 else 0) + (if (content.entry != null) 1 else 0)
+                val itemCount = 1 +
+                    (if (content.inCard != null) 1 else 0) +
+                    (if (content.showResumePlayback) 1 else 0) +
+                    (if (content.isFavorite != null) 1 else 0) +
+                    (if (content.entry != null) 1 else 0)
                 var currentIndex = 0
                 
                 LabeledIconButton(
@@ -257,6 +261,19 @@ fun MediaListSidePanel(modifier: Modifier = Modifier, content: MediaListSidePane
                     }
                 }
                 currentIndex++
+
+                content.inCard?.let { inCard ->
+                    val isLast = currentIndex == itemCount - 1
+                    LabeledIconButton(
+                        stringResource(if (inCard) R.string.display_in_list else R.string.display_in_grid),
+                        modifier = Modifier.focusProperties { if (isLast) down = FocusRequester.Cancel },
+                        painterResource = painterResource(if (inCard) org.videolan.vlc.R.drawable.ic_view_list else org.videolan.vlc.R.drawable.ic_view_grid),
+                        horizontalTooltip = true
+                    ) {
+                        listener(MediaListSidePanelListenerKey.DISPLAY_MODE, !inCard)
+                    }
+                    currentIndex++
+                }
 
                 if (content.showResumePlayback) {
                     val isLast = currentIndex == itemCount - 1
@@ -310,6 +327,7 @@ data class MediaListSidePanelContent(
     val show: Boolean = true,
     val showScrollToTop: Boolean = true,
     val showResumePlayback: Boolean = true,
+    val inCard: Boolean? = null,
     val isFavorite: Boolean? = null,
     val listState: ScrollableState,
     val entry: MediaListEntry?

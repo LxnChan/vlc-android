@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
@@ -62,7 +63,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -88,6 +91,8 @@ import org.videolan.television.ui.compose.utils.rememberVlcSnackbarHostState
 import org.videolan.television.viewmodel.FileBrowserViewModel
 import org.videolan.television.viewmodel.MainActivityViewModel
 import org.videolan.television.util.TvSettings
+import org.videolan.tools.Settings
+import org.videolan.tools.putSingle
 import org.videolan.vlc.media.PlaylistManager
 import org.videolan.vlc.gui.view.EmptyLoadingState
 import org.videolan.vlc.util.MediaListEntry
@@ -113,13 +118,23 @@ fun BrowserScreen(viewModel: MainActivityViewModel? = if (LocalInspectionMode.cu
 
 @Composable
 fun BrowserScreenContent(modifier: Modifier, viewModel: FileBrowserViewModel? = if (LocalInspectionMode.current) null else hiltViewModel(), mainActivityViewModel: MainActivityViewModel? = if (LocalInspectionMode.current) null else hiltViewModel()) {
+    val context = LocalContext.current
     val currentItem by viewModel?.currentPathEntry?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
+    val displaySettingsChange by mainActivityViewModel?.currentDisplaySettingsChange?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
+    val inCard = remember(displaySettingsChange) {
+        if (LocalInspectionMode.current) true else MediaListEntry.BROWSER.displayInCard(context)
+    }
     val segments = viewModel?.prepareSegments() ?: emptyList()
     val activity = LocalActivity.current as? BrowserActivity
     BrowserScreenContent(
         modifier = modifier,
         currentItem = currentItem,
         segments = segments,
+        inCard = inCard,
+        onToggleDisplayMode = {
+            Settings.getInstance(context).putSingle(MediaListEntry.BROWSER.inCardsKey, !inCard)
+            mainActivityViewModel?.changeDisplaySettings(MediaListEntry.BROWSER)
+        },
         onClose = { activity?.finish() },
         onSegmentClick = { index ->
             when (index) {
@@ -166,6 +181,8 @@ private fun BrowserScreenContent(
     modifier: Modifier = Modifier,
     currentItem: MediaLibraryItem?,
     segments: List<String>,
+    inCard: Boolean = true,
+    onToggleDisplayMode: (() -> Unit)? = null,
     onClose: () -> Unit,
     onSegmentClick: (index: Int) -> Unit,
     retrieveSafePath: (String) -> String,
@@ -176,14 +193,19 @@ private fun BrowserScreenContent(
             modifier
                 .fillMaxHeight()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 24.dp)
+            ) {
                 LabeledIconButton(
                     label = stringResource(R.string.close),
                     vectorImage = Icons.Default.Close
                 ) {
                     onClose()
                 }
-                LazyRow {
+                LazyRow(modifier = Modifier.weight(1f)) {
                     items(segments.size) { index ->
                         Row(
                             Modifier
@@ -225,6 +247,14 @@ private fun BrowserScreenContent(
                                     )
                             }
                         }
+                    }
+                }
+                if (onToggleDisplayMode != null) {
+                    LabeledIconButton(
+                        label = stringResource(if (inCard) R.string.display_in_list else R.string.display_in_grid),
+                        painterResource = painterResource(if (inCard) org.videolan.vlc.R.drawable.ic_view_list else org.videolan.vlc.R.drawable.ic_view_grid)
+                    ) {
+                        onToggleDisplayMode()
                     }
                 }
             }

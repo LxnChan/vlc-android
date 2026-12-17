@@ -36,6 +36,7 @@ import org.videolan.tools.retrieveParent
 import org.videolan.vlc.gui.dialogs.ContextSheet
 import org.videolan.vlc.gui.dialogs.CtxMenuItem
 import org.videolan.vlc.gui.helpers.MedialibraryUtils
+import org.videolan.vlc.gui.helpers.hf.OTG_SCHEME
 import org.videolan.vlc.providers.BrowserProvider
 import org.videolan.vlc.providers.NetworkProvider
 import org.videolan.vlc.util.ContextOption
@@ -49,6 +50,8 @@ import org.videolan.vlc.util.ContextOption.Companion.createCtxVideoFlags
 import org.videolan.vlc.util.ContextOption.Companion.createCtxVideoGroupFlags
 import org.videolan.vlc.util.FlagSet
 import org.videolan.vlc.util.MediaListEntry
+import org.videolan.vlc.util.isSchemeFavoriteEditable
+import org.videolan.vlc.util.isSchemeFile
 import org.videolan.vlc.util.isSchemeHttpOrHttps
 import javax.inject.Inject
 
@@ -59,9 +62,17 @@ typealias CtxClickListener = (MediaLibraryItem, Int, CtxMenuItem) -> Unit
  *
  * @param isRoot The list is the root of a browser
  * @param isGroup The list is the content of a video group
+ * @param isFavorites The list is the browser favorites section
+ * @param favoriteUris Set of URIs currently saved in browser favorites
  * @param browserProvider The provider of a browser list, used to know the folders content
  */
-data class CtxMenuContext(val isRoot: Boolean = false, val isGroup: Boolean = false, val browserProvider: BrowserProvider? = null)
+data class CtxMenuContext(
+    val isRoot: Boolean = false,
+    val isGroup: Boolean = false,
+    val isFavorites: Boolean = false,
+    val favoriteUris: Set<String> = emptySet(),
+    val browserProvider: BrowserProvider? = null
+)
 
 /**
  * Delegate class responsible for handling context menu logic in the Television module.
@@ -123,17 +134,34 @@ class ContextMenuDelegate @Inject constructor() {
                 val media = item as MediaWrapper
                 if (media.type == MediaWrapper.TYPE_DIR) {
                     FlagSet(ContextOption::class.java).apply {
-                        val provider = context.browserProvider
-                        if (provider?.isFolderEmpty(media) == false) add(CTX_PLAY)
-                        val isFileBrowser = (entry.providerClass != NetworkProvider::class.java) && (media.uri.scheme == "file")
-                        if (!context.isRoot && isFileBrowser) add(CTX_BAN_FOLDER)
-                        if (isFileBrowser && !context.isRoot && !MedialibraryUtils.isScanned(media.uri.toString())) {
-                            add(CTX_ADD_SCANNED)
-                        }
-                        if (isFileBrowser) {
-                            add(CTX_APPEND)
-                            if (provider?.hasMedias(media) == true) add(CTX_ADD_FOLDER_PLAYLIST)
-                            if (provider?.hasSubfolders(media) == true) add(CTX_ADD_FOLDER_AND_SUB_PLAYLIST)
+                        val scheme = media.uri.scheme
+                        if (scheme != "content" && scheme != OTG_SCHEME) {
+                            val provider = context.browserProvider
+                            val isNonEmpty = provider?.isFolderEmpty(media) == false
+                            if (isNonEmpty) add(CTX_PLAY)
+                            val isFileBrowser = (entry.providerClass != NetworkProvider::class.java) && (scheme == "file")
+                            val isBrowserFav = context.isFavorites ||
+                                media.hasStateFlags(MediaLibraryItem.FLAG_FAVORITE) ||
+                                media.uri.toString() in context.favoriteUris
+                            if (isBrowserFav) {
+                                if (!scheme.isSchemeFile() && scheme.isSchemeFavoriteEditable()) {
+                                    add(CTX_FAV_EDIT)
+                                }
+                                add(CTX_FAV_REMOVE)
+                            } else if (!context.isRoot || !scheme.isSchemeFile()) {
+                                add(CTX_FAV_ADD)
+                            }
+                            if (!context.isRoot && isFileBrowser) add(CTX_BAN_FOLDER)
+                            if (isFileBrowser && !context.isRoot && !MedialibraryUtils.isScanned(media.uri.toString())) {
+                                add(CTX_ADD_SCANNED)
+                            }
+                            if (isFileBrowser) {
+                                add(CTX_APPEND)
+                                if (provider?.hasMedias(media) == true) add(CTX_ADD_FOLDER_PLAYLIST)
+                                if (provider?.hasSubfolders(media) == true) add(CTX_ADD_FOLDER_AND_SUB_PLAYLIST)
+                            } else if (isNonEmpty) {
+                                add(CTX_APPEND)
+                            }
                         }
                     }
                 } else if (media.type == MediaWrapper.TYPE_VIDEO) {
