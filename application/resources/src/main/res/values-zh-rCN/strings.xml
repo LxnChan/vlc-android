@@ -1411,4 +1411,5 @@
     <string name="feedback_email_warning_explanation">分享反馈的最简单方式是使用 %1$s 功能。为此，请在设置中启用远程访问，按照说明操作，然后在菜单中选择 %2$s 选项。</string>
     <string name="feedback_email_warning_remote_action">打开设置</string>
     <string name="feedback_email_warning_try_anyway">仍然尝试</string>
+    <string name="stream_retry_toast">串流中断，正在自动重试（%1$d/%2$d）…</string>
     </resources>

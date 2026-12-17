@@ -1485,4 +1485,5 @@
     <string name="doc_url" translatable="false">https://docs.videolan.me/vlc-user/android/</string>
     <string name="scroll_to_top">Scroll to top</string>
     <string name="edit_play_queue">Edit play queue</string>
+    <string name="stream_retry_toast">Stream interrupted, retrying (%1$d/%2$d)…</string>
 </resources>

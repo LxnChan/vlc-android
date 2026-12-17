@@ -157,6 +157,7 @@ class PlaylistManager(val service: PlaybackService) : PlaylistOrchestrator, Medi
 
     @MainThread
     suspend fun load(list: List<MediaWrapper>, position: Int, mlUpdate: Boolean = false, avoidErasingStop: Boolean = false) {
+        eventHandler.cancelRetry()
         playlistLoader.load(list, position, mlUpdate, avoidErasingStop)
     }
 

@@ -114,6 +114,7 @@ class PlaybackController(
 
     @MainThread
     fun next(force: Boolean = false) {
+        eventHandler.cancelRetry()
         playQueue.getMedia(playlistManager.currentIndex)?.let {
             if (it.type == MediaWrapper.TYPE_VIDEO || it.isPodcast) playlistManager.saveMediaMeta()
         }
@@ -138,6 +139,7 @@ class PlaybackController(
     }
 
     fun stop(systemExit: Boolean = false, video: Boolean = false) {
+        eventHandler.cancelRetry()
         playlistManager.clearABRepeat()
         if (playlistManager.stopAfter != -1) settings.putSingle(AUDIO_STOP_AFTER, playlistManager.stopAfter)
         playlistManager.stopAfter = -1
@@ -175,6 +177,7 @@ class PlaybackController(
         playQueue.getMedia(playlistManager.currentIndex)?.let { if (it.type == MediaWrapper.TYPE_VIDEO) playlistManager.saveMediaMeta() }
         if (navigator.hasPrevious() &&
             ((force || !player.seekable || (player.getCurrentTime() < PREVIOUS_LIMIT_DELAY) || (navigator.lastPrevious != -1L && System.currentTimeMillis() - navigator.lastPrevious < PREVIOUS_LIMIT_DELAY)))) {
+            eventHandler.cancelRetry()
             val size = playQueue.size
             playlistManager.currentIndex = navigator.prevIndex
             navigator.popPrevious()
@@ -251,8 +254,13 @@ class PlaybackController(
         }
 
         val mw = playQueue.getMedia(playlistManager.currentIndex) ?: return
-        val mediaFromMl = medialibrary.getMedia(mw.uri)
-        if (mediaFromMl != null) mw.time = mediaFromMl.time
+        val hasExplicitSavedTime = forceResume && playlistManager.savedTime > 0L
+        if (hasExplicitSavedTime) {
+            mw.time = playlistManager.savedTime
+        } else {
+            val mediaFromMl = medialibrary.getMedia(mw.uri)
+            if (mediaFromMl != null) mw.time = mediaFromMl.time
+        }
 
         val isInCustomPiP: Boolean = service.isInPiPMode.value ?: false
         if (mw.type == MediaWrapper.TYPE_VIDEO && !isAppStarted() && !isInCustomPiP) playlistManager.videoBackground = true
@@ -278,7 +286,9 @@ class PlaybackController(
             if (title > 0) uri = "$uri#$title".toUri()
 
             val start: Long
-            if (isVideoPlaying) {
+            if (hasExplicitSavedTime) {
+                start = playlistManager.getStartTime(mw)
+            } else if (isVideoPlaying) {
                 start = if (forceRestart || playlistManager.videoResumeStatus == ResumeStatus.NEVER) 0L else playlistManager.getStartTime(mw)
                 if (start == 0L && (forceRestart || playlistManager.videoResumeStatus == ResumeStatus.NEVER)) playlistManager.savedTime = 0L
                 if (!forceResume && playlistManager.videoResumeStatus == ResumeStatus.ASK && start > 0 && isAppStarted()) {
@@ -341,6 +351,7 @@ class PlaybackController(
     }
 
     fun onServiceDestroyed() {
+        eventHandler.cancelRetry()
         player.release()
     }
 

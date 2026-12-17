@@ -29,6 +29,9 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.interfaces.IMedia
@@ -45,6 +48,10 @@ import org.videolan.vlc.media.PlaybackServiceCallback
 import org.videolan.vlc.media.PlayerController
 import org.videolan.vlc.media.PlaylistManager
 import org.videolan.vlc.media.PlaylistOrchestrator
+import org.videolan.vlc.util.isSchemeFD
+import org.videolan.vlc.util.isSchemeFile
+import org.videolan.vlc.util.isSchemeNetwork
+import org.videolan.vlc.util.isSchemeStreaming
 import org.videolan.vlc.util.setResumeProgram
 import org.videolan.vlc.util.updateNextProgramAfterThumbnailGeneration
 
@@ -60,6 +67,79 @@ class PlayerEventHandler(
 ) : IMedia.EventListener, MediaPlayerEventListener {
 
     private var lastTimeMetaSaved = 0L
+    private var retryCount = 0
+    private var retryMediaLocation: String? = null
+    private var retryJob: Job? = null
+    private var playingStartTimestamp = 0L
+    private var lastValidStreamTime = 0L
+    private var lastValidStreamLength = 0L
+    private var lastValidStreamPosition = 0f
+
+    companion object {
+        internal const val MAX_STREAM_RETRIES = 3
+        internal val RETRY_DELAYS_MS = longArrayOf(1500L, 3000L, 5000L)
+        internal const val STABLE_PLAYBACK_RESET_MS = 5000L
+    }
+
+    fun cancelRetry(resetCounter: Boolean = true) {
+        retryJob?.cancel()
+        retryJob = null
+        if (resetCounter) {
+            retryCount = 0
+            retryMediaLocation = null
+            playingStartTimestamp = 0L
+            lastValidStreamTime = 0L
+            lastValidStreamLength = 0L
+            lastValidStreamPosition = 0f
+        }
+    }
+
+    internal fun isRetryableStream(mw: MediaWrapper?): Boolean {
+        if (mw == null || playlistManager.isBenchmark) return false
+        val scheme = mw.uri.scheme
+        if (scheme == "missing" || scheme == "content" || scheme.isSchemeFD()) return false
+        return mw.type == MediaWrapper.TYPE_STREAM ||
+            isSchemeStreaming(scheme) ||
+            scheme.isSchemeNetwork() ||
+            !scheme.isSchemeFile()
+    }
+
+    private fun tryScheduleStreamRetry(mw: MediaWrapper): Boolean {
+        val location = mw.location
+        if (retryMediaLocation != location) {
+            retryMediaLocation = location
+            retryCount = 0
+        }
+        if (retryCount >= MAX_STREAM_RETRIES) return false
+
+        val attempt = ++retryCount
+        val delayMs = RETRY_DELAYS_MS[(attempt - 1).coerceAtMost(RETRY_DELAYS_MS.lastIndex)]
+        playingStartTimestamp = 0L
+        val resumeTime = if (lastValidStreamLength > 0L && lastValidStreamTime > 0L) lastValidStreamTime else 0L
+        val targetIndex = playlistManager.currentIndex
+
+        Log.w("VLC/PlayerEventHandler", "Stream interrupted ($location), scheduling retry $attempt/$MAX_STREAM_RETRIES in ${delayMs}ms")
+        service.showToast(
+            service.getString(R.string.stream_retry_toast, attempt, MAX_STREAM_RETRIES),
+            Toast.LENGTH_SHORT,
+            false
+        )
+
+        retryJob?.cancel()
+        retryJob = playlistManager.launch {
+            delay(delayMs)
+            val current = playlistManager.getCurrentMedia()
+            if (current == null || playlistManager.currentIndex != targetIndex || current.location != location) {
+                return@launch
+            }
+            current.removeFlags(MediaWrapper.MEDIA_FROM_START)
+            if (resumeTime > 0L) {
+                playlistManager.savedTime = resumeTime
+            }
+            playlistManager.playIndex(targetIndex, forceResume = true)
+        }
+        return true
+    }
 
     override fun onEvent(event: IMedia.Event) {
         var update = true
@@ -89,6 +169,21 @@ class PlayerEventHandler(
     override suspend fun onEvent(event: MediaPlayer.Event) {
         when (event.type) {
             MediaPlayer.Event.Playing -> {
+                val rawMedia = playlistManager.getCurrentMedia()
+                if (rawMedia != null) {
+                    if (retryMediaLocation != rawMedia.location) {
+                        retryMediaLocation = rawMedia.location
+                        retryCount = 0
+                        lastValidStreamTime = 0L
+                        lastValidStreamLength = 0L
+                        lastValidStreamPosition = 0f
+                    }
+                    if (playingStartTimestamp == 0L) {
+                        playingStartTimestamp = System.currentTimeMillis()
+                    }
+                    val len = player.getLength()
+                    if (len > 0L) lastValidStreamLength = len
+                }
                 val mw: MediaWrapper? = withContext(Dispatchers.IO) {
                     playlistManager.getCurrentMedia()?.let { media ->
                         medialibrary.findMedia(media).apply {
@@ -115,21 +210,45 @@ class PlayerEventHandler(
                 PlaylistManager.playingState.value = true
             }
             MediaPlayer.Event.EndReached -> {
-                playlistManager.clearABRepeat()
-                playlistManager.getCurrentMedia()?.addFlags(MediaWrapper.MEDIA_FROM_START)
-                if (playlistManager.currentIndex != playlistManager.nextIndex) {
-                    playlistManager.endReachedFor = playlistManager.getCurrentMedia()?.uri.toString()
-                    playlistManager.saveMediaMeta(true)
-                    if (playlistManager.isBenchmark) player.setPreviousStats()
-                    if (playlistManager.nextIndex == -1) playlistManager.savePosition(reset = true)
-                }
                 if (playlistManager.stopAfter == playlistManager.currentIndex) {
+                    playlistManager.clearABRepeat()
+                    playlistManager.getCurrentMedia()?.addFlags(MediaWrapper.MEDIA_FROM_START)
+                    if (playlistManager.currentIndex != playlistManager.nextIndex) {
+                        playlistManager.endReachedFor = playlistManager.getCurrentMedia()?.uri.toString()
+                        playlistManager.saveMediaMeta(true)
+                        if (playlistManager.isBenchmark) player.setPreviousStats()
+                        if (playlistManager.nextIndex == -1) playlistManager.savePosition(reset = true)
+                    }
                     if (BuildConfig.DEBUG) Log.d("AUDIO_STOP_AFTER", "reset")
                     playlistManager.stopAfter = -1
                     playlistManager.stop()
                 } else {
+                    val mediaBeforeExpand = playlistManager.getCurrentMedia()
                     if (playlistManager.isBenchmark) player.setCurrentStats()
                     playlistManager.determinePrevAndNextIndices(true)
+                    val expanded = playlistManager.getCurrentMedia() !== mediaBeforeExpand
+
+                    if (!expanded && mediaBeforeExpand != null && isRetryableStream(mediaBeforeExpand) && playingStartTimestamp > 0L) {
+                        val knownLength = maxOf(lastValidStreamLength, player.getLength(), mediaBeforeExpand.length)
+                        val isLiveStreamDisconnect = knownLength <= 0L
+                        val isPrematureStreamDrop = knownLength > 30_000L &&
+                            lastValidStreamTime > 0L &&
+                            lastValidStreamTime < knownLength - 15_000L &&
+                            (lastValidStreamPosition <= 0f || lastValidStreamPosition < 0.97f)
+                        if ((isLiveStreamDisconnect || isPrematureStreamDrop) && tryScheduleStreamRetry(mediaBeforeExpand)) {
+                            return
+                        }
+                    }
+
+                    cancelRetry()
+                    playlistManager.clearABRepeat()
+                    playlistManager.getCurrentMedia()?.addFlags(MediaWrapper.MEDIA_FROM_START)
+                    if (playlistManager.currentIndex != playlistManager.nextIndex) {
+                        playlistManager.endReachedFor = playlistManager.getCurrentMedia()?.uri.toString()
+                        playlistManager.saveMediaMeta(true)
+                        if (playlistManager.isBenchmark) player.setPreviousStats()
+                        if (playlistManager.nextIndex == -1) playlistManager.savePosition(reset = true)
+                    }
                     if (!playlistManager.hasNext()) playlistManager.getCurrentMedia()?.let {
                         if (AndroidDevices.isAndroidTv && AndroidUtil.isOOrLater && !playlistManager.isAudioList()) {
                             setResumeProgram(service.context, it)
@@ -140,8 +259,13 @@ class PlayerEventHandler(
                 }
             }
             MediaPlayer.Event.EncounteredError -> {
+                val currentMedia = playlistManager.getCurrentMedia()
+                if (currentMedia != null && isRetryableStream(currentMedia) && tryScheduleStreamRetry(currentMedia)) {
+                    return
+                }
+                cancelRetry()
                 val location: String? = try {
-                    playlistManager.getCurrentMedia()?.location
+                    currentMedia?.location
                 } catch (e: NullPointerException) {
                     null
                 }
@@ -157,14 +281,24 @@ class PlayerEventHandler(
                 if (playlistManager.currentIndex != playlistManager.nextIndex) playlistManager.next() else playlistManager.stop()
             }
             MediaPlayer.Event.TimeChanged -> {
+                val currentTime = player.getCurrentTime()
+                val currentLength = player.getLength()
+                if (currentTime > 0L) lastValidStreamTime = currentTime
+                if (currentLength > 0L) lastValidStreamLength = currentLength
+                if (player.lastPosition > 0f) lastValidStreamPosition = player.lastPosition
+
+                val now = System.currentTimeMillis()
+                if (retryCount > 0 && playingStartTimestamp > 0L && now - playingStartTimestamp >= STABLE_PLAYBACK_RESET_MS) {
+                    retryCount = 0
+                }
+
                 playlistManager.abRepeat.value?.let {
                     val fastSeek = settings.getBoolean(KEY_ALWAYS_FAST_SEEK, false)
-                    if (it.stop != -1L && player.getCurrentTime() > it.stop) service.setTime(it.start, false)
-                    if ((fastSeek && player.getCurrentTime() < it.start - 30000L) || (!fastSeek && player.getCurrentTime() < it.start))
+                    if (it.stop != -1L && currentTime > it.stop) service.setTime(it.start, false)
+                    if ((fastSeek && currentTime < it.start - 30000L) || (!fastSeek && currentTime < it.start))
                         service.setTime(it.start, false)
                 }
-                if (player.getCurrentTime() % 10 == 0L) playlistManager.savePosition()
-                val now = System.currentTimeMillis()
+                if (currentTime % 10 == 0L) playlistManager.savePosition()
                 if (now - lastTimeMetaSaved > 5000L) {
                     lastTimeMetaSaved = now
                     playlistManager.saveMediaMeta()
