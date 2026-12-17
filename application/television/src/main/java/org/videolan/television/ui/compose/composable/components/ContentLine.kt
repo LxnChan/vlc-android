@@ -29,6 +29,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,7 +73,7 @@ import org.videolan.vlc.util.MediaListEntry
  * are updated in place by the providers, so this is used to refresh the updated item.
  */
 @Composable
-fun ContentLine(items: List<MediaLibraryItem>?, entry: MediaListEntry, historyLoading: Boolean?, text: Int, browserRoot: Boolean = false, onItemClick: (Int) -> Unit, titleFocusable: Boolean = true, spannableDescription: Boolean = false, descriptionUpdate: Pair<Int, String>? = null, onClick: () -> Unit = {}) {
+fun ContentLine(items: List<MediaLibraryItem>?, entry: MediaListEntry, historyLoading: Boolean?, text: Int, browserRoot: Boolean = false, onItemClick: (Int) -> Unit, titleFocusable: Boolean = true, spannableDescription: Boolean = false, descriptionUpdate: Pair<Int, String>? = null, emptyText: Int? = null, onClick: () -> Unit = {}) {
     var focused by remember { mutableStateOf(false) }
     val isWorking by Medialibrary.getState().observeAsState(false)
     Row(
@@ -111,41 +112,62 @@ fun ContentLine(items: List<MediaLibraryItem>?, entry: MediaListEntry, historyLo
                     .padding(end = 16.dp)
             )
     }
-    VlcEmptyViewLoader(
-        state = if (historyLoading == true || (items.isNullOrEmpty() && isWorking)) EmptyLoadingState.LOADING else if (items.isNullOrEmpty()) EmptyLoadingState.EMPTY else EmptyLoadingState.NONE,
-        loadingContent = {
-            Row(
-                modifier = Modifier
-                    .padding(top = VlcTVTheme.dimens.itemFocusGlowRadius, start = VlcTVTheme.dimens.itemFocusGlowRadius, end = VlcTVTheme.dimens.itemFocusGlowRadius)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(VlcTVTheme.dimens.itemFocusGlowRadius)
-            ) {
-                repeat(8) { index ->
-                    AudioItemPlaceholder(modifier = Modifier.width(148.dp), inCard = true, isRound = entry == MediaListEntry.ARTISTS || entry == MediaListEntry.GENRES, isFirst = index == 0, isLast = index == 7)
+    val isLoading = historyLoading == true || (items == null && isWorking) || (emptyText == null && items.isNullOrEmpty() && isWorking)
+    if (!isLoading && items.isNullOrEmpty() && emptyText != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = VlcTVTheme.dimens.itemFocusGlowRadius,
+                    bottom = 8.dp,
+                    start = VlcTVTheme.dimens.itemFocusGlowRadius,
+                    end = VlcTVTheme.dimens.itemFocusGlowRadius
+                ),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = stringResource(emptyText),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    } else {
+        VlcEmptyViewLoader(
+            state = if (isLoading) EmptyLoadingState.LOADING else if (items.isNullOrEmpty()) EmptyLoadingState.EMPTY else EmptyLoadingState.NONE,
+            loadingContent = {
+                Row(
+                    modifier = Modifier
+                        .padding(top = VlcTVTheme.dimens.itemFocusGlowRadius, start = VlcTVTheme.dimens.itemFocusGlowRadius, end = VlcTVTheme.dimens.itemFocusGlowRadius)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(VlcTVTheme.dimens.itemFocusGlowRadius)
+                ) {
+                    repeat(8) { index ->
+                        AudioItemPlaceholder(modifier = Modifier.width(148.dp), inCard = true, isRound = entry == MediaListEntry.ARTISTS || entry == MediaListEntry.GENRES, isFirst = index == 0, isLast = index == 7)
+                    }
                 }
             }
-        }
-    ) {
-        LazyRow(
-            contentPadding = PaddingValues(top = VlcTVTheme.dimens.itemFocusGlowRadius, start = VlcTVTheme.dimens.itemFocusGlowRadius, end = VlcTVTheme.dimens.itemFocusGlowRadius),
-            horizontalArrangement = Arrangement.spacedBy(VlcTVTheme.dimens.itemFocusGlowRadius),
-            modifier = Modifier
-                .graphicsLayer(clip = false)
-                .focusGroup()
         ) {
-            items(items?.size ?: 0) { index ->
-                AudioItem(
-                    audios = items!!,
-                    entry = entry,
-                    index = index,
-                    modifier = Modifier.width(148.dp),
-                    isFirst = index == 0,
-                    isLast = index == (items.size - 1),
-                    spannableDescription = spannableDescription,
-                    browserRoot = browserRoot,
-                    description = descriptionUpdate?.takeIf { it.first == index }?.second,
-                    onClick = { onItemClick(index) }
-                )
+            LazyRow(
+                contentPadding = PaddingValues(top = VlcTVTheme.dimens.itemFocusGlowRadius, start = VlcTVTheme.dimens.itemFocusGlowRadius, end = VlcTVTheme.dimens.itemFocusGlowRadius),
+                horizontalArrangement = Arrangement.spacedBy(VlcTVTheme.dimens.itemFocusGlowRadius),
+                modifier = Modifier
+                    .graphicsLayer(clip = false)
+                    .focusGroup()
+            ) {
+                items(items?.size ?: 0) { index ->
+                    AudioItem(
+                        audios = items!!,
+                        entry = entry,
+                        index = index,
+                        modifier = Modifier.width(148.dp),
+                        isFirst = index == 0,
+                        isLast = index == (items.size - 1),
+                        spannableDescription = spannableDescription,
+                        browserRoot = browserRoot,
+                        description = descriptionUpdate?.takeIf { it.first == index }?.second,
+                        onClick = { onItemClick(index) }
+                    )
+                }
             }
         }
     }

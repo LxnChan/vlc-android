@@ -66,18 +66,15 @@ import org.videolan.resources.BROWSER_TYPE
 import org.videolan.resources.HEADER_STREAM
 import org.videolan.television.R
 import org.videolan.television.ui.AboutActivity
-import org.videolan.television.ui.MediaInfoActivity
 import org.videolan.television.ui.StreamActivity
 import org.videolan.television.ui.TvUtil
 import org.videolan.television.ui.compose.composable.components.ContentLine
 import org.videolan.television.ui.compose.composable.components.CtxClickListenerEffect
 import org.videolan.television.ui.compose.composable.components.InvalidationComposable
 import org.videolan.television.ui.compose.composable.components.VLCButton
-import org.videolan.television.ui.compose.theme.VlcTVTheme
 import org.videolan.television.ui.compose.utils.TvContentLineBringIntoViewSpec
 import org.videolan.television.ui.compose.utils.VlcPreview
 import org.videolan.television.ui.preferences.PreferencesActivity
-import org.videolan.television.util.showParent
 import org.videolan.television.viewmodel.MainActivityViewModel
 import org.videolan.television.viewmodel.MoreViewModel
 import org.videolan.television.viewmodel.SnackbarContent
@@ -92,10 +89,6 @@ import org.videolan.vlc.util.ContextOption.CTX_ADD_TO_PLAYLIST
 import org.videolan.vlc.util.ContextOption.CTX_APPEND
 import org.videolan.vlc.util.ContextOption.CTX_COPY
 import org.videolan.vlc.util.ContextOption.CTX_DELETE
-import org.videolan.vlc.util.ContextOption.CTX_GO_TO_FOLDER
-import org.videolan.vlc.util.ContextOption.CTX_INFORMATION
-import org.videolan.vlc.util.ContextOption.CTX_PLAY
-import org.videolan.vlc.util.ContextOption.CTX_PLAY_NEXT
 import org.videolan.vlc.util.ContextOption.CTX_RENAME
 import org.videolan.vlc.util.MediaListEntry
 import org.videolan.vlc.util.Permissions
@@ -111,9 +104,7 @@ fun MoreScreen(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, viewModel: Mor
         onPauseOrDispose { }
     }
 
-    val history by viewModel?.history?.observeAsState() ?: remember { mutableStateOf(null) }
     val streams by viewModel?.streamsFlow?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
-    val historyLoading by viewModel?.historyLoading?.observeAsState() ?: remember { mutableStateOf(false) }
     val streamsLoading by viewModel?.streamsLoading?.observeAsState() ?: remember { mutableStateOf(false) }
     val invalidateEntry by mainViewmodel?.invalidateMediaListEntry?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
 
@@ -121,17 +112,6 @@ fun MoreScreen(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, viewModel: Mor
         mainViewmodel?.showSnackbar(SnackbarContent(it))
     }
 
-    CtxClickListenerEffect(mainViewmodel, MediaListEntry.HISTORY) { item, _, ctxMenuItem ->
-        when (ctxMenuItem.id) {
-            CTX_PLAY -> MediaUtils.openMedia(activity, (item as MediaWrapper))
-            CTX_APPEND -> MediaUtils.appendMedia(activity!!, item.tracks, showSnackbar)
-            CTX_PLAY_NEXT -> MediaUtils.insertNext(activity, item.tracks, showSnackbar)
-            CTX_INFORMATION -> MediaInfoActivity.start(activity!!, item.id, item.itemType)
-            CTX_ADD_TO_PLAYLIST -> (activity as FragmentActivity).addToPlaylist(item.tracks, SavePlaylistDialog.KEY_NEW_TRACKS)
-            CTX_GO_TO_FOLDER -> (activity as FragmentActivity).showParent((item as MediaWrapper))
-            else -> {}
-        }
-    }
     CtxClickListenerEffect(mainViewmodel, MediaListEntry.STREAMS) { item, _, ctxMenuItem ->
         when (ctxMenuItem.id) {
             CTX_APPEND -> MediaUtils.appendMedia(activity!!, item.tracks, showSnackbar)
@@ -156,9 +136,7 @@ fun MoreScreen(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, viewModel: Mor
     }
 
     MoreScreenContent(
-        history = history,
         streams = streams,
-        historyLoading = historyLoading ?: false,
         streamsLoading = streamsLoading ?: false,
         isWorking = isWorking,
         invalidateEntry = invalidateEntry,
@@ -180,9 +158,7 @@ fun MoreScreen(onFocusExit: () -> Unit, onFocusEnter: () -> Unit, viewModel: Mor
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MoreScreenContent(
-    history: List<MediaLibraryItem>?,
     streams: List<MediaLibraryItem>?,
-    historyLoading: Boolean,
     streamsLoading: Boolean,
     isWorking: Boolean,
     invalidateEntry: MediaListEntry?,
@@ -233,16 +209,6 @@ fun MoreScreenContent(
                 }
             }
 
-            if (historyLoading || isWorking || !history.isNullOrEmpty()) {
-                ContentLine(
-                    items = history,
-                    entry = MediaListEntry.HISTORY,
-                    historyLoading = historyLoading,
-                    text = R.string.history,
-                    onItemClick = { index -> history?.get(index)?.let { onItemClick(it, index) } }
-                )
-            }
-
             InvalidationComposable(streams) { invalidate ->
                 if (invalidateEntry == MediaListEntry.STREAMS) {
                     onInvalidate {
@@ -266,17 +232,12 @@ fun MoreScreenContent(
 @Preview(device = "id:tv_1080p")
 @Composable
 private fun MoreScreenPreview() {
-    val history = (1..5).map { i ->
-        StubMediaWrapper(i.toLong(), "file://history$i.mp4", 0, 0f, 1000, MediaWrapper.TYPE_VIDEO, "History $i", "history$i.mp4", 0, 0, "", "", 0, "", "", 0, 0, "", 0, 0, 0, 0, 0, 0, false, false, 0, true, 0)
-    }
     val streams = (1..5).map { i ->
         StubMediaWrapper(i.toLong() + 10, "http://stream$i.com", 0, 0f, 0, MediaWrapper.TYPE_STREAM, "Stream $i", "stream$i", 0, 0, "", "", 0, "", "", 0, 0, "", 0, 0, 0, 0, 0, 0, false, false, 0, true, 0)
     }
     VlcPreview {
         MoreScreenContent(
-            history = history,
             streams = streams,
-            historyLoading = false,
             streamsLoading = false,
             isWorking = false,
             invalidateEntry = null,
@@ -297,9 +258,7 @@ private fun MoreScreenPreview() {
 private fun MoreScreenLoadingPreview() {
     VlcPreview {
         MoreScreenContent(
-            history = null,
             streams = null,
-            historyLoading = true,
             streamsLoading = true,
             isWorking = true,
             invalidateEntry = null,
@@ -320,9 +279,7 @@ private fun MoreScreenLoadingPreview() {
 private fun MoreScreenEmptyPreview() {
     VlcPreview {
         MoreScreenContent(
-            history = emptyList(),
             streams = emptyList(),
-            historyLoading = false,
             streamsLoading = false,
             isWorking = false,
             invalidateEntry = null,

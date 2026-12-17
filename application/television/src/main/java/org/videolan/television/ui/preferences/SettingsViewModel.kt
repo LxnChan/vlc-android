@@ -517,8 +517,10 @@ class SettingsViewModel @Inject constructor(
             }
             PLAYBACK_HISTORY -> {
                 settings.edit { putBoolean(key, value) }
-                if (!value) Medialibrary.getInstance().clearHistory(Medialibrary.HISTORY_TYPE_GLOBAL)
-                else {
+                if (!value) {
+                    Medialibrary.getInstance().clearHistory(Medialibrary.HISTORY_TYPE_GLOBAL)
+                    settings.edit { remove(KEY_PLAYLIST_HISTORY) }
+                } else {
                     // The resume settings can't be changed while the history is enabled: they are enabled
                     settings.edit {
                         putBoolean(AUDIO_RESUME_PLAYBACK, true)

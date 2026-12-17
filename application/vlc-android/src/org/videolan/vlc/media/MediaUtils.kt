@@ -169,6 +169,9 @@ object MediaUtils {
 
     fun openMedia(context: Context?, media: MediaWrapper?) {
         if (media == null || context == null) return
+        if (media.type == MediaWrapper.TYPE_PLAYLIST && !isSchemeStreaming(media.uri.scheme)) {
+            PlaylistHistoryManager.recordPlaylistFile(Settings.getInstance(context), media.location)
+        }
         SuspendDialogCallback(context) { service -> service.load(media) }
     }
 
@@ -185,6 +188,9 @@ object MediaUtils {
     }
     fun openMediaNoUi(context: Context?, media: MediaWrapper?) {
         if (media == null || context == null) return
+        if (media.type == MediaWrapper.TYPE_PLAYLIST && !isSchemeStreaming(media.uri.scheme)) {
+            PlaylistHistoryManager.recordPlaylistFile(Settings.getInstance(context), media.location)
+        }
         object : BaseCallBack(context) {
             override fun onServiceReady(service: PlaybackService) {
                 service.load(media)
@@ -193,6 +199,9 @@ object MediaUtils {
     }
 
     fun playTracks(context: Context, item: MediaLibraryItem, position: Int, shuffle:Boolean = false) = context.scope.launch {
+        if (item is Playlist) {
+            PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
+        }
         openList(context, withContext(Dispatchers.IO) { item.tracks }.toList(), position, shuffle)
     }
 
@@ -291,6 +300,7 @@ object MediaUtils {
     @JvmOverloads
     fun openPlaylist(context: Context?, playlistId: Long, position: Int = 0, shuffle: Boolean = false) {
         if (playlistId == -1L || context == null) return
+        PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), playlistId)
         SuspendDialogCallback(context) { service ->
            val playlist =  context.getFromMl { getPlaylist(playlistId, Settings.includeMissing, false) }
             service.load(playlist.getPagedTracks(playlist.getRealTracksCount(Settings.includeMissing, false), 0, Settings.includeMissing, false), position)

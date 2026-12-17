@@ -73,6 +73,7 @@ import org.videolan.tools.KEY_ENABLE_TIME_STRETCHING_AUDIO
 import org.videolan.tools.KEY_ENABLE_VERBOSE_MODE
 import org.videolan.tools.KEY_MEDIA_LAST_PLAYLIST
 import org.videolan.tools.KEY_MEDIA_LAST_PLAYLIST_RESUME
+import org.videolan.tools.KEY_PLAYLIST_HISTORY
 import org.videolan.tools.KEY_NETWORK_CACHING_VALUE
 import org.videolan.tools.KEY_OPENGL
 import org.videolan.tools.KEY_PREFER_SMBV1
@@ -149,6 +150,7 @@ class PreferencesAdvanced : BasePreferenceFragment(), SharedPreferences.OnShared
                         .remove(KEY_AUDIO_LAST_PLAYLIST)
                         .remove(KEY_MEDIA_LAST_PLAYLIST)
                         .remove(KEY_MEDIA_LAST_PLAYLIST_RESUME)
+                        .remove(KEY_PLAYLIST_HISTORY)
                         .remove(KEY_CURRENT_AUDIO)
                         .remove(KEY_CURRENT_MEDIA)
                         .remove(KEY_CURRENT_MEDIA_RESUME)

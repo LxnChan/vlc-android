@@ -1106,12 +1106,15 @@ fun getTvIconRes(mediaLibraryItem: MediaLibraryItem) = when (mediaLibraryItem.it
     MediaLibraryItem.TYPE_ALBUM -> R.drawable.ic_album_big
     MediaLibraryItem.TYPE_ARTIST -> R.drawable.ic_artist_big
     MediaLibraryItem.TYPE_GENRE -> R.drawable.ic_genre_big
+    MediaLibraryItem.TYPE_PLAYLIST -> R.drawable.ic_playlist_big
     MediaLibraryItem.TYPE_MEDIA -> {
         val mw = mediaLibraryItem as MediaWrapper
         when (mw.type) {
             MediaWrapper.TYPE_VIDEO -> R.drawable.ic_video_big
             MediaWrapper.TYPE_DIR -> if (mw.uri.scheme == "file") R.drawable.ic_folder_big else R.drawable.ic_network_big
             MediaWrapper.TYPE_AUDIO -> R.drawable.ic_song_big
+            MediaWrapper.TYPE_PLAYLIST -> R.drawable.ic_playlist_big
+            MediaWrapper.TYPE_STREAM -> R.drawable.ic_stream_big
             else -> R.drawable.ic_unknown_big
         }
     }

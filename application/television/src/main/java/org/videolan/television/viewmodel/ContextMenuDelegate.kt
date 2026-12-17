@@ -150,7 +150,7 @@ class ContextMenuDelegate @Inject constructor() {
                         remove(CTX_SHARE)
                         if (entry == MediaListEntry.BROWSER) remove(CTX_GO_TO_FOLDER)
                     }
-                } else if (isSchemeHttpOrHttps(media.uri.scheme)) {
+                } else if (entry == MediaListEntry.STREAMS || media.type == MediaWrapper.TYPE_STREAM || isSchemeHttpOrHttps(media.uri.scheme)) {
                     FlagSet(ContextOption::class.java).apply {
                         addAll(CTX_ADD_SHORTCUT, CTX_ADD_TO_PLAYLIST, CTX_APPEND, CTX_COPY, CTX_DELETE, CTX_RENAME)
                     }

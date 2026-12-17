@@ -224,6 +224,7 @@ class SettingsActionHandler @Inject constructor(
                     remove(KEY_AUDIO_LAST_PLAYLIST)
                     remove(KEY_MEDIA_LAST_PLAYLIST)
                     remove(KEY_MEDIA_LAST_PLAYLIST_RESUME)
+                    remove(KEY_PLAYLIST_HISTORY)
                     remove(KEY_CURRENT_AUDIO)
                     remove(KEY_CURRENT_MEDIA)
                     remove(KEY_CURRENT_MEDIA_RESUME)
@@ -253,6 +254,7 @@ class SettingsActionHandler @Inject constructor(
                         context.stopService(Intent(context, MediaParsingService::class.java))
                         withContext(Dispatchers.IO) {
                             medialibrary.clearDatabase(false)
+                            settings.edit { remove(KEY_PLAYLIST_HISTORY) }
                             deleteAllWatchNext(context)
                             try {
                                 context.getExternalFilesDir(null)?.let { dir ->

@@ -31,8 +31,7 @@ import org.videolan.television.R
 
 @Serializable
 sealed class MainDestination(@StringRes val titleRes: Int) : NavKey {
-    @Serializable data class Video(val subDestination: VideoDestination = VideoDestination.Videos) : MainDestination(R.string.video)
-    @Serializable data class Audio(val subDestination: AudioDestination = AudioDestination.Artists) : MainDestination(R.string.audio)
+    @Serializable data object Home : MainDestination(R.string.home)
     @Serializable data object Browse : MainDestination(R.string.browse)
     @Serializable data object Playlists : MainDestination(R.string.playlists)
     @Serializable data object More : MainDestination(R.string.more)

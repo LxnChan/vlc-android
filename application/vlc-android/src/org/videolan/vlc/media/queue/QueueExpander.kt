@@ -33,12 +33,15 @@ import org.videolan.medialibrary.MLServiceLocator
 import org.videolan.medialibrary.interfaces.Medialibrary
 import org.videolan.medialibrary.interfaces.media.MediaWrapper
 import org.videolan.tools.AppScope
+import org.videolan.tools.Settings
 import org.videolan.vlc.BuildConfig
 import org.videolan.vlc.media.PlaybackServiceCallback
 import org.videolan.vlc.media.PlayerController
 import org.videolan.vlc.media.PlaylistOrchestrator
+import org.videolan.vlc.util.PlaylistHistoryManager
 import org.videolan.vlc.util.isSchemeFD
 import org.videolan.vlc.util.isSchemeHttpOrHttps
+import org.videolan.vlc.util.isSchemeStreaming
 
 /**
  * Encapsulates MRL/subitem expansion for media lists.
@@ -89,6 +92,9 @@ class QueueExpander(
             playlistManager.notifyUpdate()
             service.onMediaListChanged()
             val currentMedia: MediaWrapper? = playlistManager.getCurrentMedia()
+            if (mrl != null && expandedMedia?.type == MediaWrapper.TYPE_PLAYLIST && !isSchemeStreaming(expandedMedia.uri.scheme) && !expandedMedia.uri.scheme.isSchemeFD()) {
+                PlaylistHistoryManager.recordPlaylistFile(Settings.getInstance(org.videolan.resources.AppContextProvider.appContext), mrl)
+            }
             if (mrl != null && ml.count == 1 && currentMedia != null) {
                 AppScope.launch(Dispatchers.IO) {
                     if (stream) {

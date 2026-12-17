@@ -128,6 +128,7 @@ import org.videolan.vlc.util.ContextOption.CTX_RENAME
 import org.videolan.vlc.util.ContextOption.CTX_SHARE
 import org.videolan.vlc.util.MediaListEntry
 import org.videolan.vlc.util.Permissions
+import org.videolan.vlc.util.PlaylistHistoryManager
 import org.videolan.vlc.util.share
 import org.videolan.vlc.viewmodels.mobile.AudioBrowserViewModel
 import org.videolan.vlc.viewmodels.mobile.PlaylistsViewModel
@@ -274,9 +275,16 @@ fun MediaList(entry: MediaListEntry, index: Int, onFocusExit: () -> Unit = {}, o
                     when(ctxMenuItem.id) {
                         CTX_PLAY -> MediaUtils.playTracks(activity, item, 0)
                         CTX_PLAY_SHUFFLE -> TvUtil.playShuffled(activity, item)
-                        CTX_APPEND -> MediaUtils.appendMedia(activity, item.tracks, showSnackbar)
-                        CTX_PLAY_NEXT -> MediaUtils.insertNext(activity, item.tracks, showSnackbar)
+                        CTX_APPEND -> {
+                            PlaylistHistoryManager.recordPlaylist(settings, item.id)
+                            MediaUtils.appendMedia(activity, item.tracks, showSnackbar)
+                        }
+                        CTX_PLAY_NEXT -> {
+                            PlaylistHistoryManager.recordPlaylist(settings, item.id)
+                            MediaUtils.insertNext(activity, item.tracks, showSnackbar)
+                        }
                         CTX_PLAY_AS_AUDIO -> coroutineScope.launch(Dispatchers.IO) {
+                            PlaylistHistoryManager.recordPlaylist(settings, item.id)
                             item.tracks?.let { trackArray ->
                                 MediaUtils.openList(activity, trackArray.map {
                                     it.addFlags(MediaWrapper.MEDIA_FORCE_AUDIO)

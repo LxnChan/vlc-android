@@ -164,6 +164,8 @@ import org.videolan.vlc.gui.helpers.UiTools.addToPlaylist
 import org.videolan.vlc.media.MediaUtils
 import org.videolan.vlc.util.MediaListEntry
 import org.videolan.vlc.util.ModelsHelper.getDiscNumberString
+import org.videolan.vlc.util.PlaylistHistoryManager
+import org.videolan.tools.Settings
 import org.videolan.vlc.util.TextUtils
 import org.videolan.vlc.util.ThumbnailsProvider
 import org.videolan.vlc.viewmodels.mobile.AlbumSongsViewModel
@@ -278,6 +280,9 @@ fun AudioCategoryScreen(
         onListHeightChanged = { listHeight = it },
         onAlbumClick = { album -> TvUtil.openAudioCategory(context as FragmentActivity, album) },
         onSongClick = { index ->
+            if (item is Playlist) {
+                PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
+            }
             if (item is Playlist || item is Album) {
                 TvUtil.openMedia(context as FragmentActivity, trackList[index])
             } else {
@@ -292,8 +297,14 @@ fun AudioCategoryScreen(
                 }.show((activity as FragmentActivity).supportFragmentManager, ConfirmDeleteDialog::class.simpleName)
             }
         },
-        onInsertNext = { MediaUtils.insertNext(context, item.tracks) },
-        onAppend = { MediaUtils.appendMedia(context, item.tracks.toList()) },
+        onInsertNext = {
+            if (item is Playlist) PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
+            MediaUtils.insertNext(context, item.tracks)
+        },
+        onAppend = {
+            if (item is Playlist) PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
+            MediaUtils.appendMedia(context, item.tracks.toList())
+        },
         onAddToPlaylist = { (activity as FragmentActivity).addToPlaylist(item.tracks, SavePlaylistDialog.KEY_NEW_TRACKS) },
         onMoveUp = { index, track ->
             val tag = track.tag!!

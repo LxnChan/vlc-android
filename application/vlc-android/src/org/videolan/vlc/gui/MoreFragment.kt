@@ -229,6 +229,7 @@ class MoreFragment : BaseFragment(), IRefreshable, IHistory, IDialogManager,
     override fun clearHistory() {
         viewModel.clearHistory()
         Medialibrary.getInstance().clearHistory(Medialibrary.HISTORY_TYPE_GLOBAL)
+        Settings.getInstance(requireActivity()).edit().remove(KEY_PLAYLIST_HISTORY).apply()
     }
 
     override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {

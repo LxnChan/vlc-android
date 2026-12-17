@@ -109,6 +109,7 @@ object Settings : SingletonHolder<SharedPreferences, Context>({ init(it.applicat
         //last playlist
         KEY_CURRENT_AUDIO, KEY_CURRENT_MEDIA, KEY_CURRENT_MEDIA_RESUME, KEY_AUDIO_LAST_PLAYLIST,
         KEY_MEDIA_LAST_PLAYLIST, KEY_MEDIA_LAST_PLAYLIST_RESUME, KEY_CURRENT_AUDIO_RESUME_THUMB,
+        KEY_PLAYLIST_HISTORY,
         POSITION_IN_MEDIA_LIST, POSITION_IN_AUDIO_LIST, POSITION_IN_SONG, POSITION_IN_MEDIA,
         //Remote access
         KEYSTORE_PASSWORD_IV, KEY_COOKIE_ENCRYPT_KEY, KEY_COOKIE_SIGN_KEY, KEYSTORE_PASSWORD, ENCRYPTED_KEY_NAME,
@@ -148,6 +149,7 @@ const val KEY_SHOW_UPDATE = "show_update"
 const val KEY_AUDIO_LAST_PLAYLIST = "audio_list"
 const val KEY_MEDIA_LAST_PLAYLIST = "media_list"
 const val KEY_MEDIA_LAST_PLAYLIST_RESUME = "media_list_resume"
+const val KEY_PLAYLIST_HISTORY = "playlist_history"
 const val KEY_CURRENT_AUDIO = "current_song"
 const val KEY_CURRENT_MEDIA = "current_media"
 const val KEY_CURRENT_MEDIA_RESUME = "current_media_resume"

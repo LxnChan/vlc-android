@@ -41,66 +41,30 @@ import org.videolan.medialibrary.media.DummyItem
 import org.videolan.medialibrary.media.MediaLibraryItem
 import org.videolan.resources.HEADER_ADD_STREAM
 import org.videolan.resources.util.getFromMl
-import org.videolan.tools.PLAYBACK_HISTORY
-import org.videolan.tools.Settings
 import org.videolan.vlc.R
-import org.videolan.vlc.media.getAll
 import org.videolan.vlc.util.Permissions
 import javax.inject.Inject
-import kotlin.collections.forEach
-import kotlin.collections.isNullOrEmpty
 
 
 @HiltViewModel
 class MoreViewModel @Inject constructor(app: Application) : TvMediaViewModel(app) {
 
-
-    val history: MutableLiveData<List<MediaLibraryItem>> = MutableLiveData()
     val streams: MutableLiveData<List<MediaLibraryItem>> = MutableLiveData()
 
     private val _streamsFlow: MutableStateFlow<List<MediaLibraryItem>?> = MutableStateFlow(null)
     val streamsFlow: StateFlow<List<MediaLibraryItem>?> = _streamsFlow.asStateFlow()
 
-    val historyLoading = MutableLiveData(true)
     val streamsLoading = MutableLiveData(true)
 
-    var historyLoaded = false
     var streamsLoaded = false
     var deletingMedia: MediaWrapper? = null
 
     /**
-     * Reloads the history and the streams, as a playback done meanwhile changes them
+     * Reloads the streams, as a playback done meanwhile changes them
      */
     fun refresh() = viewModelScope.launch {
-        historyLoaded = false
         streamsLoaded = false
-        launch { updateHistory() }
         launch { updateStreams() }
-    }
-
-    suspend fun updateHistory() {
-        if (historyLoaded) return
-        historyLoaded = true
-        // Only the first load shows the placeholders: a reload keeps the current items until the new ones are there
-        if (history.value == null) setLoading(historyLoading, true)
-        // Playback history disabled: no history row, like master's TV
-        if (!Settings.getInstance(getContext()).getBoolean(PLAYBACK_HISTORY, true)) {
-            history.value = emptyList()
-            setLoading(historyLoading, false)
-            return
-        }
-        if (!Permissions.canReadStorage(getContext())) {
-            showPermissionItem(history)
-            return
-        }
-        getContext().getFromMl {
-            history(Medialibrary.HISTORY_TYPE_LOCAL)
-        }.let {
-            history.value = mutableListOf<MediaWrapper>().apply {
-                addAll(it)
-            }
-        }
-        setLoading(historyLoading, false)
     }
 
     suspend fun updateStreams() {
@@ -143,10 +107,8 @@ class MoreViewModel @Inject constructor(app: Application) : TvMediaViewModel(app
     fun invalidate(invalidateListener: () -> Unit) {
         viewModelScope.launch {
             streamsLoaded = false
-            historyLoaded = false
             _streamsFlow.emit(null)
             launch { updateStreams() }
-            launch { updateHistory() }
             delay(500)
             invalidateListener()
         }

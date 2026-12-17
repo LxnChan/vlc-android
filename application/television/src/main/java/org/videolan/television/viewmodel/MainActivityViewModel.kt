@@ -62,25 +62,10 @@ class MainActivityViewModel @Inject constructor(
 ) : AndroidViewModel(app) {
 
     val tabs = listOf(
-//        Pair(R.string.search, R.drawable.ic_search),
-        Pair(R.string.video, R.drawable.ic_video),
-        Pair(R.string.audio, R.drawable.ic_menu_audio),
+        Pair(R.string.home, R.drawable.ic_auto_home),
         Pair(R.string.browse, R.drawable.ic_folder),
         Pair(R.string.playlists, R.drawable.ic_playlist),
         Pair(R.string.more, R.drawable.ic_nav_more),
-    )
-
-    val audioTabs = listOf(
-        R.string.artists,
-        R.string.albums,
-        R.string.tracks,
-        R.string.genres,
-        R.string.playlists,
-    )
-
-    val videoTabs = listOf(
-        R.string.video,
-        R.string.playlists,
     )
 
 

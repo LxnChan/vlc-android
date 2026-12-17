@@ -14,6 +14,7 @@ import org.videolan.television.util.EXTRA_ITEM
 import org.videolan.television.util.EXTRA_ITEM
 import org.videolan.vlc.R
 import org.videolan.vlc.gui.DialogActivity
+import org.videolan.vlc.gui.helpers.hf.StoragePermissionsDelegate.Companion.askStoragePermission
 import org.videolan.vlc.media.MediaUtils
 import java.security.SecureRandom
 import kotlin.math.min
@@ -65,6 +66,7 @@ object TvUtil {
                 }
                 HEADER_SERVER -> activity.startActivity(Intent(activity, DialogActivity::class.java).setAction(DialogActivity.KEY_SERVER)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                HEADER_PERMISSION -> activity.askStoragePermission(false, null)
                 else -> {
 
                 }
