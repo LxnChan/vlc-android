@@ -138,6 +138,7 @@ import org.videolan.vlc.util.ContextOption.CTX_PLAY_NEXT
 import org.videolan.vlc.util.ContextOption.CTX_PLAY_SHUFFLE
 import org.videolan.vlc.util.MediaListEntry
 import org.videolan.vlc.util.Permissions
+import org.videolan.vlc.util.isSchemeFile
 import org.videolan.vlc.viewmodels.browser.BrowserModel
 import org.videolan.vlc.viewmodels.browser.TYPE_FILE
 import java.util.LinkedList
@@ -353,10 +354,14 @@ private fun BrowserListContent(modifier: Modifier, mainActivityViewModel: MainAc
                             MediaListSidePanelListenerKey.CHANGE_FAVORITE -> {
                                 (root.value as? MediaWrapper)?.let {
                                     coroutineScope.launch {
-                                        if (second as Boolean)
-                                            browserFavRepository.addLocalFavItem(it.uri, it.title, it.artworkURL)
-                                        else
+                                        if (second as Boolean) {
+                                            if (it.uri.scheme.isSchemeFile())
+                                                browserFavRepository.addLocalFavItem(it.uri, it.title, it.artworkURL)
+                                            else
+                                                browserFavRepository.addNetworkFavItem(it.uri, it.title, it.artworkURL)
+                                        } else {
                                             browserFavRepository.deleteBrowserFav(it.uri)
+                                        }
                                         isFavorite = second
                                     }
                                 }

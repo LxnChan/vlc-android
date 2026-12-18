@@ -139,26 +139,26 @@ open class FileBrowserProvider(
         }
     }
 
-    suspend fun browseByUrl(url: String): List<MediaWrapper> {
+    suspend fun browseByUrl(url: String, includeSubfolders: Boolean = true): List<MediaWrapper> {
         return when {
             url == "otg://" || url.startsWith("content:") -> {
                 val result = ArrayList<MediaWrapper>()
-                launch {
-                    val files = withContext(coroutineContextProvider.IO) {
-                        @Suppress("UNCHECKED_CAST")
-                        getDocumentFiles(context, url.toUri().path?.substringAfterLast(':')
-                                ?: "") as? MutableList<MediaLibraryItem> ?: mutableListOf()
-                    }.map { it as MediaWrapper }
+                val files = withContext(coroutineContextProvider.IO) {
+                    @Suppress("UNCHECKED_CAST")
+                    getDocumentFiles(context, url.toUri().path?.substringAfterLast(':')
+                            ?: "") as? MutableList<MediaLibraryItem> ?: mutableListOf()
+                }.filterIsInstance<MediaWrapper>()
 
-                    result.addAll(files.filter { it.itemType == MediaWrapper.TYPE_MEDIA })
-                    files.filter { it.itemType == MediaWrapper.TYPE_DIR }.forEach {
-                        result.addAll(browseByUrl(it.uri.toString()))
+                result.addAll(files.filter { it.itemType == MediaWrapper.TYPE_MEDIA && it.type != MediaWrapper.TYPE_DIR })
+                if (includeSubfolders) {
+                    files.filter { it.type == MediaWrapper.TYPE_DIR }.forEach {
+                        result.addAll(browseByUrl(it.uri.toString(), true))
                     }
                 }
                 result.toList()
             }
 
-            else -> super.browseUrl(url).toList().map { it as MediaWrapper }
+            else -> super.browseUrl(url, includeSubfolders).filterIsInstance<MediaWrapper>()
         }
     }
 

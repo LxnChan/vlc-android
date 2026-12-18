@@ -30,9 +30,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.TextView
-import androidx.lifecycle.Lifecycle
+import androidx.core.net.toUri
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
@@ -65,10 +65,12 @@ import org.videolan.vlc.gui.dialogs.DuplicationWarningDialog.Companion.REQUEST_K
 import org.videolan.vlc.gui.helpers.UiTools
 import org.videolan.vlc.gui.helpers.UiTools.showPinIfNeeded
 import org.videolan.vlc.providers.FileBrowserProvider
+import org.videolan.vlc.util.isSchemeFile
 import org.videolan.vlc.util.isSchemeStreaming
 import org.videolan.vlc.util.onAnyChange
+import org.videolan.vlc.viewmodels.browser.BrowserModel
 import org.videolan.vlc.viewmodels.browser.TYPE_FILE
-import org.videolan.vlc.viewmodels.browser.getBrowserModel
+import org.videolan.vlc.viewmodels.browser.TYPE_NETWORK
 import java.util.LinkedList
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -122,44 +124,36 @@ class SavePlaylistDialog : VLCBottomSheetDialogFragment(), View.OnClickListener,
         dataObserver = adapter.onAnyChange {
             updateEmptyView()
             if (lastAddedPlaylist != null) {
+                val added = lastAddedPlaylist
                 val newSelection = ArrayList(oldSelection ?: listOf()).apply {
-                    add(lastAddedPlaylist)
+                    if (added != null && !contains(added)) add(added)
                 }
                 lastAddedPlaylist = null
-                adapter.multiSelectHelper.replaceSelection(newSelection.map { adapter.currentList.indexOf(it) })
+                adapter.multiSelectHelper.replaceSelection(newSelection.mapNotNull { item ->
+                    adapter.currentList.indexOf(item).takeIf { it >= 0 }
+                })
+                if (::binding.isInitialized) {
+                    val count = adapter.multiSelectHelper.getSelection().size
+                    if (count > 0) {
+                        binding.selectedPlaylistCount.text = resources.getString(R.string.selection_count, count)
+                    }
+                    if (!Tools.isArrayEmpty(newTracks)) {
+                        binding.dialogPlaylistSave.requestFocus()
+                    }
+                }
             }
         }
         adapter.defaultCover = UiTools.getDefaultPlaylistDrawable(requireActivity())
         newTracks = try {
+            @Suppress("UNCHECKED_CAST")
             val tracks = requireArguments().parcelableArray<MediaWrapper>(KEY_NEW_TRACKS) as Array<MediaWrapper>
             filesText = resources.getQuantityString(R.plurals.media_quantity, tracks.size, tracks.size)
             tracks
         } catch (e: Exception) {
-            try {
-                requireArguments().getString(KEY_FOLDER)?.let { folder ->
-
-                    isLoading = true
-                    val viewModel = getBrowserModel(category = TYPE_FILE, url = folder)
-                    if (requireArguments().getBoolean(KEY_SUB_FOLDERS, false)) lifecycleScope.launch(Dispatchers.Main) {
-                        viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                            withContext(Dispatchers.IO) {
-                                newTracks = (viewModel.provider as FileBrowserProvider).browseByUrl(folder).toTypedArray()
-                                isLoading = false
-                                filesText = resources.getQuantityString(R.plurals.media_quantity, newTracks.size, newTracks.size)
-                            }
-                        }
-                    } else {
-                        viewModel.dataset.observe(this) { mediaLibraryItems ->
-                            newTracks = mediaLibraryItems.asSequence().map { it as MediaWrapper }.filter { it.type != MediaWrapper.TYPE_DIR }.toList().toTypedArray()
-                            isLoading = false
-                            filesText = resources.getQuantityString(R.plurals.media_quantity, newTracks.size, newTracks.size)
-                        }
-                    }
-                }
-                emptyArray()
-            } catch (e: Exception) {
-                emptyArray()
+            if (!requireArguments().getString(KEY_FOLDER).isNullOrEmpty()) {
+                isLoading = true
             }
+            emptyArray()
         }
         selectedPlaylist = savedInstanceState?.getSerializable(SELECTED_PLAYLIST) as ArrayList<Playlist>?
     }
@@ -193,9 +187,48 @@ class SavePlaylistDialog : VLCBottomSheetDialogFragment(), View.OnClickListener,
             } else false
         }
         binding.list.layoutManager = LinearLayoutManager(view.context)
+        binding.list.isNestedScrollingEnabled = false
         binding.list.adapter = adapter
-        adapter.submitList(listOf<MediaLibraryItem>(*medialibrary.getPlaylists(Playlist.Type.All, false).apply { forEach { it.description = resources.getQuantityString(R.plurals.media_quantity, it.tracksCount, it.tracksCount) } }))
+        lifecycleScope.launch {
+            val playlists = withContext(Dispatchers.IO) {
+                medialibrary.getPlaylists(Playlist.Type.All, false)
+            }
+            if (!isAdded) return@launch
+            val items = playlists.onEach {
+                it.description = resources.getQuantityString(R.plurals.media_quantity, it.tracksCount, it.tracksCount)
+            }.toList<MediaLibraryItem>()
+            adapter.submitList(items)
+            updateEmptyView()
+        }
         if (!Tools.isArrayEmpty(newTracks)) binding.dialogPlaylistSave.setText(R.string.save)
+        requireArguments().getString(KEY_FOLDER)?.takeIf { it.isNotEmpty() }?.let { folder ->
+            val includeSubfolders = requireArguments().getBoolean(KEY_SUB_FOLDERS, false)
+            val category = if (folder.toUri().scheme.isSchemeFile()) TYPE_FILE else TYPE_NETWORK
+            val browserModel = ViewModelProvider(
+                this,
+                BrowserModel.Factory(requireContext(), folder, category, showDummyCategory = false)
+            )[BrowserModel::class.java]
+            viewLifecycleOwner.lifecycleScope.launch {
+                val loadedTracks = try {
+                    withContext(Dispatchers.IO) {
+                        val provider = browserModel.provider
+                        if (provider is FileBrowserProvider) {
+                            provider.browseByUrl(folder, includeSubfolders).toTypedArray()
+                        } else {
+                            provider.browseUrl(folder, includeSubfolders).filterIsInstance<MediaWrapper>().toTypedArray()
+                        }
+                    }
+                } catch (e: Exception) {
+                    emptyArray()
+                }
+                newTracks = loadedTracks
+                isLoading = false
+                filesText = resources.getQuantityString(R.plurals.media_quantity, newTracks.size, newTracks.size)
+                if (!Tools.isArrayEmpty(newTracks)) {
+                    binding.dialogPlaylistSave.setText(R.string.save)
+                }
+            }
+        }
         updateEmptyView()
         parentFragmentManager.setFragmentResultListener(
                 REQUEST_KEY,
@@ -239,10 +272,16 @@ class SavePlaylistDialog : VLCBottomSheetDialogFragment(), View.OnClickListener,
     override fun onClick(v: View) {
         when (v.id) {
             R.id.dialog_playlist_save -> {
-                if (adapter.multiSelectHelper.getSelection().isNotEmpty()) {
+                val typedName = binding.dialogPlaylistName.editText?.text?.toString()?.trim { it <= ' ' }.orEmpty()
+                if (typedName.isNotEmpty()) {
+                    createAndSavePlaylist(typedName)
+                } else if (adapter.multiSelectHelper.getSelection().isNotEmpty()) {
                     val selectedItems = adapter.multiSelectHelper.getSelection()
                     playlistIterator = selectedItems.iterator()
                     saveToExistingPlaylists(selectedItems)
+                } else {
+                    binding.dialogPlaylistName.error = getString(R.string.playlist_name_hint)
+                    binding.dialogPlaylistName.editText?.requestFocus()
                 }
             }
 
@@ -276,60 +315,117 @@ class SavePlaylistDialog : VLCBottomSheetDialogFragment(), View.OnClickListener,
     }
 
     private fun addNewPlaylist() {
+        val name = binding.dialogPlaylistName.editText?.text?.toString()?.trim { it <= ' ' }.orEmpty()
+        if (name.isEmpty()) {
+            binding.dialogPlaylistName.error = getString(R.string.playlist_name_hint)
+            return
+        }
         if (alreadyAdding.getAndSet(true)) return
-        val name = binding.dialogPlaylistName.editText?.text?.toString()?.trim { it <= ' ' }
-                ?: return
         UiTools.setKeyboardVisibility(binding.dialogPlaylistName, false)
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { medialibrary.getPlaylistByName(name) }?.let {
-                binding.dialogPlaylistName.error = getString(R.string.playlist_existing, it.title)
+            val existing = withContext(Dispatchers.IO) { medialibrary.getPlaylistByName(name) }
+            if (existing != null) {
+                binding.dialogPlaylistName.error = getString(R.string.playlist_existing, existing.title)
                 alreadyAdding.set(false)
                 return@launch
             }
-            val playlist = medialibrary.createPlaylist(name, Settings.includeMissing, false)
+            val (playlist, playlists) = withContext(Dispatchers.IO) {
+                val created = medialibrary.createPlaylist(name, Settings.includeMissing, false)
+                val all = medialibrary.getPlaylists(Playlist.Type.All, false)
+                created to all
+            }
+            if (!isAdded) {
+                alreadyAdding.set(false)
+                return@launch
+            }
             binding.dialogPlaylistName.editText?.text?.clear()
             oldSelection = adapter.multiSelectHelper.getSelection()
             val newList = listOf<MediaLibraryItem>(
-                *medialibrary.getPlaylists(Playlist.Type.All, false).apply { forEach { it.description = resources.getQuantityString(R.plurals.media_quantity, it.tracksCount, it.tracksCount) } })
-            adapter.submitList(newList)
+                *playlists.apply { forEach { it.description = resources.getQuantityString(R.plurals.media_quantity, it.tracksCount, it.tracksCount) } })
             lastAddedPlaylist = playlist
+            adapter.submitList(newList)
             alreadyAdding.set(false)
             binding.dialogPlaylistName.error = null
-
         }
+    }
+
+    private fun createAndSavePlaylist(name: String) {
+        if (alreadyAdding.getAndSet(true)) return
+        UiTools.setKeyboardVisibility(binding.dialogPlaylistName, false)
+        lifecycleScope.launch {
+            val existing = withContext(Dispatchers.IO) { medialibrary.getPlaylistByName(name) }
+            if (existing != null) {
+                binding.dialogPlaylistName.error = getString(R.string.playlist_existing, existing.title)
+                alreadyAdding.set(false)
+                return@launch
+            }
+            val created = withContext(Dispatchers.IO) {
+                medialibrary.createPlaylist(name, Settings.includeMissing, false)
+            }
+            alreadyAdding.set(false)
+            if (!isAdded) return@launch
+            binding.dialogPlaylistName.editText?.text?.clear()
+            binding.dialogPlaylistName.error = null
+            val selectedItems = ArrayList<MediaLibraryItem>(adapter.multiSelectHelper.getSelection())
+            if (created != null) selectedItems.add(created)
+            if (selectedItems.isEmpty()) return@launch
+            if (newTracks.isEmpty()) {
+                dismiss()
+                return@launch
+            }
+            playlistIterator = selectedItems.iterator()
+            saveToExistingPlaylists(selectedItems)
+        }
+    }
+
+    private fun resolveOrAddPlaylistMedia(mw: MediaWrapper): Long {
+        if (mw.id != 0L) return mw.id
+        var media = medialibrary.findMedia(mw)?.takeIf { it.id != 0L }
+            ?: medialibrary.getMedia(mw.uri)
+            ?: medialibrary.getMedia(mw.location)
+        if (media == null || media.id == 0L) {
+            val duration = if (mw.length > 0L) mw.length else -1L
+            media = if (mw.type == MediaWrapper.TYPE_STREAM || isSchemeStreaming(mw.uri.scheme)) {
+                medialibrary.addStream(mw.location, mw.title)
+            } else {
+                medialibrary.addMedia(mw.location, duration)
+                    ?: medialibrary.addStream(mw.location, mw.title)
+            }
+        }
+        if (media != null && media.id != 0L) {
+            if (!mw.title.isNullOrBlank() && media.title != mw.title) {
+                media.rename(mw.title)
+            }
+            return media.id
+        }
+        return 0L
     }
 
     private fun savePlaylist(playlist: Playlist, tracks: Array<MediaWrapper>, confirmed:Boolean = false) {
         AppScope.launch(coroutineContextProvider.IO) {
-            if (tracks.isEmpty()) return@launch
+            if (tracks.isEmpty()) {
+                withContext(coroutineContextProvider.Main) {
+                    if (isAdded) dismiss()
+                }
+                return@launch
+            }
             val ids = LinkedList<Long>()
             for (mw in tracks) {
-                val id = mw.id
-                if (id == 0L) {
-                    var media = medialibrary.getMedia(mw.uri)
-                    if (media != null) {
-                        ids.add(media.id)
-                        media.title = mw.title
-                    } else {
-                        media = if (isSchemeStreaming(mw.location))
-                            medialibrary.addStream(mw.location, mw.title)
-                        else
-                            medialibrary.addMedia(mw.location, -1L)
-                        if (media != null) ids.add(media.id)
-                    }
-                } else
-                    ids.add(id)
+                val resolvedId = resolveOrAddPlaylistMedia(mw)
+                if (resolvedId != 0L) ids.add(resolvedId)
             }
             var resume = true
-            if (binding.replaceSwitch.isChecked) {
+            val isReplace = ::binding.isInitialized && binding.replaceSwitch.isChecked
+            if (isReplace) {
                 if (confirmed) {
                     val name = playlist.title
                     playlist.delete()
                     val newPlaylist = medialibrary.createPlaylist(name, Settings.includeMissing, false)
-                    newPlaylist.append(ids)
+                    newPlaylist?.append(ids)
                 } else {
                     resume = false
                     withContext(coroutineContextProvider.Main) {
+                        if (!isAdded) return@withContext
                         binding.playlistReplaceContainer.setVisible()
                         binding.dialogPlaylistSave.setGone()
                         binding.replacePlaylistText.text = getString(R.string.confirm_replace_playlist, playlist.title)
@@ -341,6 +437,7 @@ class SavePlaylistDialog : VLCBottomSheetDialogFragment(), View.OnClickListener,
                 }
             } else playlist.append(ids)
             if (resume) withContext(coroutineContextProvider.Main) {
+                if (!isAdded) return@withContext
                 if (playlistIterator == null) dismiss()
                 else processNextItem(tracks)
             }
@@ -348,39 +445,51 @@ class SavePlaylistDialog : VLCBottomSheetDialogFragment(), View.OnClickListener,
     }
 
     private fun saveToExistingPlaylists(items: List<MediaLibraryItem>) {
-        val highlightedItemsCounts = newTracks.size
-        var shouldShowThreeOptions = false
-        val titles : ArrayList<String> = ArrayList()
-        val duplicationMessages = items.filter { playlist ->
-            nonDuplicateTracks = getNonDuplicateTracks(playlist.tracks, newTracks)
-            val duplicateItemsCount = newTracks.size - nonDuplicateTracks!!.size
-            duplicateItemsCount != 0
-        }.mapIndexed { index, playlist ->
-            nonDuplicateTracks = getNonDuplicateTracks(playlist.tracks, newTracks)
-            val duplicateItemsCount = newTracks.size - nonDuplicateTracks!!.size
-            val pluralSecondary: Int
-            val secondaryMessage: String
-            titles.add(playlist.title)
-            if(duplicateItemsCount < highlightedItemsCounts){
-                shouldShowThreeOptions = true
-                pluralSecondary = R.plurals.duplicate_three_options_secondary
-                secondaryMessage = if (duplicateItemsCount == 1)
-                    resources.getQuantityString(pluralSecondary, duplicateItemsCount,playlist.title)
-                else
-                    resources.getQuantityString(pluralSecondary, duplicateItemsCount, duplicateItemsCount, playlist.title)
-                secondaryMessage
-            }else{
-                pluralSecondary = R.plurals.duplicate_two_options_secondary
-                secondaryMessage = resources.getQuantityString(pluralSecondary, duplicateItemsCount, playlist.title)
-                secondaryMessage
-            }
+        if (newTracks.isEmpty()) {
+            dismiss()
+            return
         }
+        val highlightedItemsCounts = newTracks.size
+        lifecycleScope.launch {
+            val playlistTracksMap = withContext(Dispatchers.IO) {
+                items.associateWith { it.tracks }
+            }
+            if (!isAdded) return@launch
+            var shouldShowThreeOptions = false
+            val titles: ArrayList<String> = ArrayList()
+            val duplicationMessages = items.filter { playlist ->
+                val existingTracks = playlistTracksMap[playlist] ?: emptyArray()
+                nonDuplicateTracks = getNonDuplicateTracks(existingTracks, newTracks)
+                val duplicateItemsCount = newTracks.size - nonDuplicateTracks!!.size
+                duplicateItemsCount != 0
+            }.map { playlist ->
+                val existingTracks = playlistTracksMap[playlist] ?: emptyArray()
+                nonDuplicateTracks = getNonDuplicateTracks(existingTracks, newTracks)
+                val duplicateItemsCount = newTracks.size - nonDuplicateTracks!!.size
+                val pluralSecondary: Int
+                val secondaryMessage: String
+                titles.add(playlist.title)
+                if (duplicateItemsCount < highlightedItemsCounts) {
+                    shouldShowThreeOptions = true
+                    pluralSecondary = R.plurals.duplicate_three_options_secondary
+                    secondaryMessage = if (duplicateItemsCount == 1)
+                        resources.getQuantityString(pluralSecondary, duplicateItemsCount, playlist.title)
+                    else
+                        resources.getQuantityString(pluralSecondary, duplicateItemsCount, duplicateItemsCount, playlist.title)
+                    secondaryMessage
+                } else {
+                    pluralSecondary = R.plurals.duplicate_two_options_secondary
+                    secondaryMessage = resources.getQuantityString(pluralSecondary, duplicateItemsCount, playlist.title)
+                    secondaryMessage
+                }
+            }
 
-        if (duplicationMessages.isEmpty() || binding.replaceSwitch.isChecked) {
-            processNextItem(newTracks)
-        } else {
-            val warningDialog = DuplicationWarningDialog.newInstance(shouldShowThreeOptions,titles, ArrayList(duplicationMessages))
-            warningDialog.show(requireActivity().supportFragmentManager, "duplicationWarningDialog")
+            if (duplicationMessages.isEmpty() || binding.replaceSwitch.isChecked) {
+                processNextItem(newTracks)
+            } else {
+                val warningDialog = DuplicationWarningDialog.newInstance(shouldShowThreeOptions, titles, ArrayList(duplicationMessages))
+                warningDialog.show(requireActivity().supportFragmentManager, "duplicationWarningDialog")
+            }
         }
     }
 

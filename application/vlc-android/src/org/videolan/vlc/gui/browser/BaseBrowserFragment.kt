@@ -146,6 +146,7 @@ import org.videolan.vlc.util.FlagSet
 import org.videolan.vlc.util.LifecycleAwareScheduler
 import org.videolan.vlc.util.Permissions
 import org.videolan.vlc.util.SchedulerCallback
+import org.videolan.vlc.util.isSchemeFile
 import org.videolan.vlc.util.isSchemeSupported
 import org.videolan.vlc.util.isTalkbackIsEnabled
 import org.videolan.vlc.util.launchWhenStarted
@@ -812,6 +813,16 @@ abstract class BaseBrowserFragment : MediaBrowserFragment<BrowserModel>(), IRefr
                         add(CTX_APPEND)
                         if (viewModel.provider.hasMedias(mw)) add(CTX_ADD_FOLDER_PLAYLIST)
                         if (viewModel.provider.hasSubfolders(mw)) add(CTX_ADD_FOLDER_AND_SUB_PLAYLIST)
+                    } else if (isNetworkBrowser || !item.uri.scheme.isSchemeFile()) {
+                        val isParsed = viewModel.provider.isFolderParsed(mw)
+                        if (!isEmpty || !isParsed) add(CTX_APPEND)
+                        if (!isParsed) {
+                            add(CTX_ADD_FOLDER_PLAYLIST)
+                            add(CTX_ADD_FOLDER_AND_SUB_PLAYLIST)
+                        } else {
+                            if (viewModel.provider.hasMedias(mw)) add(CTX_ADD_FOLDER_PLAYLIST)
+                            if (viewModel.provider.hasSubfolders(mw)) add(CTX_ADD_FOLDER_AND_SUB_PLAYLIST)
+                        }
                     }
                 } else {
                     val isVideo = mw.type == MediaWrapper.TYPE_VIDEO

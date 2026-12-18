@@ -39,11 +39,11 @@ fun isSchemeStreaming(scheme: String?): Boolean = when {
 fun isSchemeHttpOrHttps(scheme: String?): Boolean = scheme?.startsWith("http") == true
 
 fun isSchemeSupported(scheme: String?) = when(scheme) {
-    "file", "smb", "ssh", "nfs", "ftp", "ftps", "ftpes", "content" -> true
+    "file", "smb", "ssh", "sftp", "nfs", "ftp", "ftps", "ftpes", "upnp", "content" -> true
     else -> false
 }
 fun String?.isSchemeNetwork() = when(this) {
-    "smb", "ssh", "nfs", "ftp", "ftps", "ftpes", "upnp" -> true
+    "smb", "ssh", "sftp", "nfs", "ftp", "ftps", "ftpes", "upnp" -> true
     else -> false
 }
 

@@ -154,7 +154,7 @@ abstract class BrowserProvider(val context: Context, val dataset: LiveDataset<Me
                     }
                     mediabrowser = null
                 }
-                is BrowseUrl -> action.deferred.complete(browseUrlImpl(action.url))
+                is BrowseUrl -> action.deferred.complete(browseUrlImpl(action.url, action.includeSubfolders))
             }
         }
     }
@@ -214,24 +214,35 @@ abstract class BrowserProvider(val context: Context, val dataset: LiveDataset<Me
         getComparator(if (isComparatorAboutFilename())  files.determineMaxNbOfDigits() else 0)?.let { files.apply { this.sortWith(it) } } ?: if (desc) files.apply { reverse() } else { }
     }
 
-    suspend fun browseUrl(url: String): List<MediaLibraryItem> {
+    suspend fun browseUrl(url: String, includeSubfolders: Boolean = true): List<MediaLibraryItem> {
         val deferred = CompletableDeferred<List<MediaLibraryItem>>()
-        browserActor.post(BrowseUrl(url, deferred))
+        browserActor.post(BrowseUrl(url, includeSubfolders, deferred))
         return deferred.await()
     }
 
-    private suspend fun browseUrlImpl(url: String): List<MediaLibraryItem> {
+    private suspend fun browseUrlImpl(url: String, includeSubfolders: Boolean = true): List<MediaLibraryItem> {
         val children = filesFlow(url).toList()
         val medias = ArrayList<MediaLibraryItem>()
         val directories = ArrayList<MediaWrapper>()
-        children.map { MLServiceLocator.getAbstractMediaWrapper(it) }.forEach {
-            when (it.type) {
-                MediaWrapper.TYPE_AUDIO, MediaWrapper.TYPE_VIDEO -> medias.add(it)
-                MediaWrapper.TYPE_DIR -> directories.add(it)
+        children.forEach { media ->
+            val mw = try {
+                MLServiceLocator.getAbstractMediaWrapper(media)
+            } catch (e: Exception) {
+                Log.e(TAG, "Unable to generate media wrapper while browsing URL", e)
+                null
+            }
+            media.release()
+            if (mw != null) {
+                when (mw.type) {
+                    MediaWrapper.TYPE_AUDIO, MediaWrapper.TYPE_VIDEO -> medias.add(mw)
+                    MediaWrapper.TYPE_DIR -> if (includeSubfolders) directories.add(mw)
+                }
             }
         }
-        directories.forEach {
-            medias.addAll(browseUrlImpl(it.uri.toString()))
+        if (includeSubfolders) {
+            directories.forEach {
+                medias.addAll(browseUrlImpl(it.uri.toString(), true))
+            }
         }
         return medias.toList()
     }
@@ -438,6 +449,8 @@ abstract class BrowserProvider(val context: Context, val dataset: LiveDataset<Me
 
     fun saveList(media: MediaWrapper) = foldersContentMap[media]?.let { if (it.isNotEmpty()) prefetchLists[media.location] = it }
 
+    fun isFolderParsed(mw: MediaWrapper) = foldersContentMap.containsKey(mw)
+
     fun isFolderEmpty(mw: MediaWrapper) = foldersContentMap[mw]?.isEmpty() != false
 
     companion object : DependencyProvider<BrowserProvider>() {
@@ -460,4 +473,4 @@ private object Refresh : BrowserAction()
 private class ParseSubDirectories(val list : List<MediaLibraryItem>? = null) : BrowserAction()
 private object ClearListener : BrowserAction()
 private object Release : BrowserAction()
-private class BrowseUrl(val url: String, val deferred: CompletableDeferred<List<MediaLibraryItem>>) : BrowserAction()
+private class BrowseUrl(val url: String, val includeSubfolders: Boolean, val deferred: CompletableDeferred<List<MediaLibraryItem>>) : BrowserAction()

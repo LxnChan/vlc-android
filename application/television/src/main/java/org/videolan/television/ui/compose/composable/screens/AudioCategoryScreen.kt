@@ -282,14 +282,21 @@ fun AudioCategoryScreen(
         onSongClick = { index ->
             if (item is Playlist) {
                 PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
-            }
-            if (item is Playlist || item is Album) {
+                MediaUtils.openList(context, trackList.toList(), index, shuffle = false)
+            } else if (item is Album) {
                 TvUtil.openMedia(context as FragmentActivity, trackList[index])
             } else {
                 MediaUtils.playAll(context as FragmentActivity, viewModel.tracksProvider, index, shuffle = false)
             }
         },
-        onPlay = { MediaUtils.playTracks(context, item, 0, shuffle = false) },
+        onPlay = {
+            if (item is Playlist && trackList.isNotEmpty()) {
+                PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
+                MediaUtils.openList(context, trackList.toList(), 0, shuffle = false)
+            } else {
+                MediaUtils.playTracks(context, item, 0, shuffle = false)
+            }
+        },
         onDelete = {
             if (item is Playlist) {
                 ConfirmDeleteDialog.newInstance(arrayListOf(item)).apply {
@@ -298,14 +305,25 @@ fun AudioCategoryScreen(
             }
         },
         onInsertNext = {
-            if (item is Playlist) PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
-            MediaUtils.insertNext(context, item.tracks)
+            if (item is Playlist) {
+                PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
+                MediaUtils.insertNext(context, trackList.toTypedArray())
+            } else {
+                MediaUtils.insertNext(context, item.tracks)
+            }
         },
         onAppend = {
-            if (item is Playlist) PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
-            MediaUtils.appendMedia(context, item.tracks.toList())
+            if (item is Playlist) {
+                PlaylistHistoryManager.recordPlaylist(Settings.getInstance(context), item.id)
+                MediaUtils.appendMedia(context, trackList.toList())
+            } else {
+                MediaUtils.appendMedia(context, item.tracks.toList())
+            }
         },
-        onAddToPlaylist = { (activity as FragmentActivity).addToPlaylist(item.tracks, SavePlaylistDialog.KEY_NEW_TRACKS) },
+        onAddToPlaylist = {
+            val tracks = if (item is Playlist) trackList.toTypedArray() else item.tracks
+            (activity as FragmentActivity).addToPlaylist(tracks, SavePlaylistDialog.KEY_NEW_TRACKS)
+        },
         onMoveUp = { index, track ->
             val tag = track.tag!!
             Snapshot.withMutableSnapshot {
@@ -432,6 +450,7 @@ fun AudioCategoryScreenContent(
                             Column {
                                 AudioCategoryHeader(
                                     item = item,
+                                    tracksCount = if (item is Playlist && trackList.isNotEmpty()) trackList.size else item.tracksCount,
                                     duration = duration,
                                     coverBitmap = coverBitmap,
                                     darkMutedColor = darkMutedColor,
@@ -543,6 +562,7 @@ fun AudioCategoryScreenContent(
 @Composable
 private fun AudioCategoryHeader(
     item: MediaLibraryItem,
+    tracksCount: Int,
     duration: Long,
     coverBitmap: Bitmap?,
     darkMutedColor: Color?,
@@ -568,7 +588,7 @@ private fun AudioCategoryHeader(
 
             val subtitle = when (item) {
                 is Album -> item.albumArtist ?: stringResource(R.string.unknown_artist)
-                is Playlist -> stringResource(R.string.track_number, item.tracksCount)
+                is Playlist -> stringResource(R.string.track_number, tracksCount)
                 is Artist -> {
                     val list = arrayListOf<String>()
                     if (item.albumsCount > 0) list.add(pluralStringResource(org.videolan.vlc.R.plurals.albums_quantity, item.albumsCount, item.albumsCount))

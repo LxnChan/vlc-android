@@ -137,9 +137,10 @@ class ContextMenuDelegate @Inject constructor() {
                         val scheme = media.uri.scheme
                         if (scheme != "content" && scheme != OTG_SCHEME) {
                             val provider = context.browserProvider
-                            val isNonEmpty = provider?.isFolderEmpty(media) == false
-                            if (isNonEmpty) add(CTX_PLAY)
                             val isFileBrowser = (entry.providerClass != NetworkProvider::class.java) && (scheme == "file")
+                            val isUnknownNetworkContent = !isFileBrowser && (context.isFavorites || provider == null || !provider.isFolderParsed(media))
+                            val isNonEmpty = provider?.isFolderEmpty(media) == false
+                            if (isNonEmpty || isUnknownNetworkContent) add(CTX_PLAY)
                             val isBrowserFav = context.isFavorites ||
                                 media.hasStateFlags(MediaLibraryItem.FLAG_FAVORITE) ||
                                 media.uri.toString() in context.favoriteUris
@@ -159,8 +160,15 @@ class ContextMenuDelegate @Inject constructor() {
                                 add(CTX_APPEND)
                                 if (provider?.hasMedias(media) == true) add(CTX_ADD_FOLDER_PLAYLIST)
                                 if (provider?.hasSubfolders(media) == true) add(CTX_ADD_FOLDER_AND_SUB_PLAYLIST)
-                            } else if (isNonEmpty) {
-                                add(CTX_APPEND)
+                            } else {
+                                if (isNonEmpty || isUnknownNetworkContent) add(CTX_APPEND)
+                                if (isUnknownNetworkContent) {
+                                    add(CTX_ADD_FOLDER_PLAYLIST)
+                                    add(CTX_ADD_FOLDER_AND_SUB_PLAYLIST)
+                                } else {
+                                    if (provider?.hasMedias(media) == true) add(CTX_ADD_FOLDER_PLAYLIST)
+                                    if (provider?.hasSubfolders(media) == true) add(CTX_ADD_FOLDER_AND_SUB_PLAYLIST)
+                                }
                             }
                         }
                     }
