@@ -48,19 +48,39 @@ jobs:
           echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Create debug keystore for signing
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            if [ -z "$KEYSTORE_ALIAS" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+              echo "::error::KEYSTORE_BASE64 is set, but KEYSTORE_ALIAS or KEYSTORE_PASSWORD is missing."
+              exit 1
+            fi
+            KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+            echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "KEYSTORE_ALIAS=$KEYSTORE_ALIAS" >> "$GITHUB_ENV"
+            echo "Using fixed keystore from GitHub Secrets (alias: $KEYSTORE_ALIAS)."
+          else
+            echo "::warning::KEYSTORE_BASE64 secret is not configured; generating a temporary debug keystore. APK signature will change on every build."
+            mkdir -p "$HOME/.android"
+            KEYSTORE_PATH="$HOME/.android/debug.keystore"
+            if [ ! -f "$KEYSTORE_PATH" ]; then
+              keytool -genkeypair -v \
+                -keystore "$KEYSTORE_PATH" \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "KEYSTORE_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
           fi
 
       - name: Cache Gradle
@@ -81,12 +101,19 @@ jobs:
           ./buildsystem/compile.sh --init
 
       - name: Build 32-bit combined signedRelease APK (armeabi-v7a + x86)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
+          SIGNING_PWD="android"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            SIGNING_PWD="$KEYSTORE_PASSWORD"
+          fi
+          PASSWORD_KEYSTORE="$SIGNING_PWD" \
           ./gradlew assembleSignedRelease \
             -PabiFilters=armeabi-v7a,x86 \
-            -PkeyStoreFile="$HOME/.android/debug.keystore" \
-            -Pstorealias=androiddebugkey \
-            -Pstorepwd=android
+            -PkeyStoreFile="$KEYSTORE_PATH" \
+            -Pstorealias="$KEYSTORE_ALIAS"
 
       - name: Upload 32-bit APK
         uses: actions/upload-artifact@v4
