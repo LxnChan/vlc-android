@@ -10,6 +10,9 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.annotation.WorkerThread
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.videolan.medialibrary.interfaces.Medialibrary
 import org.videolan.medialibrary.interfaces.Medialibrary.MEDIALIB_FOLDER_NAME
@@ -27,6 +30,8 @@ import org.videolan.vlc.gui.helpers.AudioUtil.readCoverBitmap
 import org.videolan.vlc.gui.helpers.BitmapUtil
 import org.videolan.vlc.gui.helpers.UiTools
 import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import kotlin.math.min
 
 object ThumbnailsProvider {
@@ -37,7 +42,18 @@ object ThumbnailsProvider {
     private var appDir: File? = null
     private var cacheDir: String? = null
     private const val MAX_IMAGES = 4
+    private const val STREAM_THUMBS_DIR = "stream_thumbs"
+    private const val STREAM_THUMB_CACHE_PREFIX = "stream_thumb:"
     private val lock = Any()
+    private val _streamThumbnailVersion = MutableStateFlow(0L)
+    val streamThumbnailVersion: StateFlow<Long> = _streamThumbnailVersion.asStateFlow()
+
+    private val streamCopyThread by lazy {
+        android.os.HandlerThread("StreamThumbCopy").apply { start() }
+    }
+    val streamCopyHandler by lazy {
+        android.os.Handler(streamCopyThread.looper)
+    }
 
     @WorkerThread
     fun getFolderThumbnail(folder: Folder, width: Int): Bitmap? {
@@ -53,6 +69,9 @@ object ThumbnailsProvider {
 
     @WorkerThread
     fun getMediaThumbnail(item: MediaWrapper, width: Int): Bitmap? {
+        if (isStreamMedia(item)) {
+            getStreamThumbnail(item, width)?.let { return it }
+        }
         return if (isMediaVideo(item))
             getVideoThumbnail(item, width)
         else
@@ -60,6 +79,109 @@ object ThumbnailsProvider {
     }
 
     fun isMediaVideo(item: MediaWrapper) = item.type == MediaWrapper.TYPE_VIDEO && item.artworkMrl.isNullOrEmpty()
+
+    /**
+     * Returns true when [item] represents a network stream that can have a captured last-frame thumbnail.
+     */
+    fun isStreamMedia(item: MediaWrapper): Boolean {
+        val scheme = item.uri.scheme?.lowercase()
+        return item.type == MediaWrapper.TYPE_STREAM ||
+            isSchemeStreaming(scheme) ||
+            scheme == "rtmp" || scheme == "rtmps" ||
+            scheme == "rtp" || scheme == "udp" || scheme == "srt"
+    }
+
+    private fun getStreamThumbnailKey(media: MediaWrapper): String? {
+        val raw = media.uri.toString().ifBlank { media.location }
+        if (raw.isBlank()) return null
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            digest.joinToString("") { "%02x".format(it) }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to hash stream URI for thumbnail key", e)
+            null
+        }
+    }
+
+    fun getStreamThumbnailPath(media: MediaWrapper): String? {
+        val key = getStreamThumbnailKey(media) ?: return null
+        val dir = File(AppContextProvider.appContext.filesDir, STREAM_THUMBS_DIR)
+        return File(dir, "$key.jpg").absolutePath
+    }
+
+    /**
+     * Loads a previously captured last-frame thumbnail for a network stream.
+     */
+    @WorkerThread
+    fun getStreamThumbnail(media: MediaWrapper, width: Int): Bitmap? {
+        val key = getStreamThumbnailKey(media) ?: return null
+        val cacheKey = "$STREAM_THUMB_CACHE_PREFIX$key"
+        BitmapCache.getBitmapFromMemCache(cacheKey)?.let { return it }
+        val path = getStreamThumbnailPath(media) ?: return null
+        val file = File(path)
+        if (!file.exists() || file.length() == 0L) return null
+        return readCoverBitmap(path, width)?.also {
+            BitmapCache.addBitmapToMemCache(cacheKey, it)
+        }
+    }
+
+    /**
+     * Immediately updates the in-memory cache and notifies observers so the Home tile
+     * refreshes right after closing a stream, even before disk flush finishes.
+     */
+    fun cacheStreamThumbnailNow(media: MediaWrapper, bitmap: Bitmap) {
+        val key = getStreamThumbnailKey(media) ?: return
+        BitmapCache.addBitmapToMemCache("$STREAM_THUMB_CACHE_PREFIX$key", bitmap)
+        _streamThumbnailVersion.value = _streamThumbnailVersion.value + 1L
+    }
+
+    /**
+     * Persists a captured stream frame to internal app storage atomically.
+     */
+    @WorkerThread
+    fun saveStreamThumbnailToDisk(media: MediaWrapper, bitmap: Bitmap): Boolean {
+        val path = getStreamThumbnailPath(media) ?: return false
+        return try {
+            val targetFile = File(path)
+            val parent = targetFile.parentFile ?: return false
+            if (!parent.exists() && !parent.mkdirs()) return false
+            val tmpFile = File(parent, "${targetFile.name}.tmp")
+            FileOutputStream(tmpFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            }
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save stream thumbnail to disk", e)
+            false
+        }
+    }
+
+    /**
+     * Samples a grid of pixels to detect blank/black frames so a failed stream start
+     * does not overwrite a valid previously captured thumbnail.
+     */
+    fun isBitmapMostlyBlank(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return true
+        val steps = 5
+        for (xi in 1..steps) {
+            val x = (w * xi) / (steps + 1)
+            for (yi in 1..steps) {
+                val y = (h * yi) / (steps + 1)
+                val pixel = bitmap.getPixel(x.coerceIn(0, w - 1), y.coerceIn(0, h - 1))
+                val r = (pixel shr 16) and 0xFF
+                val g = (pixel shr 8) and 0xFF
+                val b = pixel and 0xFF
+                if (r > 16 || g > 16 || b > 16) return false
+            }
+        }
+        return true
+    }
 
     private fun getMediaThumbnailPath(isMedia: Boolean, item: MediaLibraryItem): String? {
         if (isMedia && isMediaVideo(item as MediaWrapper)) {

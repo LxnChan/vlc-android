@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.drawWithContent
@@ -80,6 +81,7 @@ import org.videolan.television.ui.compose.theme.Transparent
 import org.videolan.television.ui.compose.theme.VlcTVTheme
 import org.videolan.vlc.R
 import org.videolan.medialibrary.media.DummyItem
+import org.videolan.medialibrary.interfaces.media.MediaWrapper
 import org.videolan.medialibrary.media.MediaLibraryItem
 import org.videolan.vlc.gui.helpers.AudioUtil
 import org.videolan.vlc.util.ThumbnailsProvider
@@ -318,8 +320,14 @@ fun rememberVlcSnackbarHostState(content: SnackbarContent?, onShown: () -> Unit)
  */
 @Composable
 fun rememberThumbnail(item: MediaLibraryItem, width: Int): Bitmap? {
-    val thumbnail = remember(item, width) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(thumbnail) {
+    val isStream = item is MediaWrapper && ThumbnailsProvider.isStreamMedia(item)
+    val streamVersion = if (isStream) {
+        ThumbnailsProvider.streamThumbnailVersion.collectAsStateWithLifecycle().value
+    } else {
+        0L
+    }
+    val thumbnail = remember(item, width, streamVersion) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(item, width, streamVersion) {
         if (item !is DummyItem) thumbnail.value = ThumbnailsProvider.obtainBitmap(item, width)
     }
     return thumbnail.value

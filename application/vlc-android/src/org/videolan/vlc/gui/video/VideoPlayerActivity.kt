@@ -139,6 +139,7 @@ import org.videolan.resources.TV_AUDIOPLAYER_ACTIVITY
 import org.videolan.resources.buildPkgString
 import org.videolan.resources.util.parcelable
 import org.videolan.resources.util.parcelableList
+import org.videolan.tools.AppScope
 import org.videolan.tools.BRIGHTNESS_VALUE
 import org.videolan.tools.DISPLAY_UNDER_NOTCH
 import org.videolan.tools.ENABLE_BRIGHTNESS_GESTURE
@@ -234,6 +235,7 @@ import org.videolan.vlc.util.IDialogManager
 import org.videolan.vlc.util.LocaleUtil
 import org.videolan.vlc.util.LocaleUtil.localeEquivalent
 import org.videolan.vlc.util.Permissions
+import org.videolan.vlc.util.ThumbnailsProvider
 import org.videolan.vlc.util.Util
 import org.videolan.vlc.util.hasNotch
 import org.videolan.vlc.util.isTalkbackIsEnabled
@@ -743,11 +745,15 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
         }
     }
 
+    private var lastFrameCaptured = false
+    private var lastStreamMediaLocation: String? = null
+
     override fun onResume() {
         overridePendingTransition(0, 0)
         super.onResume()
         isShowingDialog = false
         waitingForPin = false
+        lastFrameCaptured = false
 
         /*
          * Set listeners here to avoid NPE when activity is closing
@@ -807,8 +813,10 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
 
         if (!isInPictureInPictureMode
                 && (finishing || (AndroidUtil.isNougatOrLater && !AndroidUtil.isOOrLater //Video on background on Nougat Android TVs
-                        && AndroidDevices.isAndroidTv && !requestVisibleBehind(true))))
+                        && AndroidDevices.isAndroidTv && !requestVisibleBehind(true)))) {
+            captureStreamLastFrame()
             stopPlayback()
+        }
     }
 
     @TargetApi(Build.VERSION_CODES.O)
@@ -981,6 +989,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
                 && (!isSystemPip || !isInteractive)) {
             switchToAudioMode(false)
         }
+        captureStreamLastFrame()
         cleanUI()
         stopPlayback()
         service?.playlistManager?.videoStatsOn?.postValue(false)
@@ -1214,6 +1223,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
             }
         }
         setResult(resultCode, resultIntent)
+        captureStreamLastFrame()
         finish()
     }
 
@@ -1718,8 +1728,60 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
         return listOf()
     }
 
+    private fun captureStreamLastFrame() {
+        if (lastFrameCaptured || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val currentService = service ?: return
+        val media = currentService.currentMediaWrapper ?: return
+        if (!ThumbnailsProvider.isStreamMedia(media)) return
+        if (!currentService.hasMedia() || currentService.videoTracksCount == 0) return
+        val surfaceView = videoLayout
+            ?.findViewById<FrameLayout>(R.id.player_surface_frame)
+            ?.findViewById<SurfaceView>(R.id.surface_video)
+            ?: return
+        if (!surfaceView.holder.surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) return
+
+        var srcWidth = 0
+        var srcHeight = 0
+        currentService.currentVideoTrack?.let {
+            srcWidth = it.getWidth()
+            srcHeight = it.getHeight()
+        }
+        if (srcWidth <= 0 || srcHeight <= 0) {
+            srcWidth = surfaceView.width
+            srcHeight = surfaceView.height
+        }
+        val maxSide = 480
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(srcWidth, srcHeight).toFloat())
+        val targetWidth = (srcWidth * scale).toInt().coerceAtLeast(1)
+        val targetHeight = (srcHeight * scale).toInt().coerceAtLeast(1)
+
+        try {
+            val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var succeeded = false
+            PixelCopy.request(surfaceView, bitmap, { copyResult ->
+                succeeded = copyResult == PixelCopy.SUCCESS
+                latch.countDown()
+            }, ThumbnailsProvider.streamCopyHandler)
+            latch.await(200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (succeeded && !ThumbnailsProvider.isBitmapMostlyBlank(bitmap)) {
+                lastFrameCaptured = true
+                ThumbnailsProvider.cacheStreamThumbnailNow(media, bitmap)
+                AppScope.launch(Dispatchers.IO) {
+                    ThumbnailsProvider.saveStreamThumbnailToDisk(media, bitmap)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to capture last frame thumbnail for stream", e)
+        }
+    }
+
     private fun onPlaying() {
         val mw = service?.currentMediaWrapper ?: return
+        if (lastStreamMediaLocation != mw.location) {
+            lastStreamMediaLocation = mw.location
+            lastFrameCaptured = false
+        }
         isPlaying = true
         overlayDelegate.hasPlaylist = service?.hasPlaylist() == true
         setPlaybackParameters()
